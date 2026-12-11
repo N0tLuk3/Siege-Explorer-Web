@@ -1,6 +1,7 @@
-// Maps Online page logic: folder picking, map list, viewer input. Map files are read with the
-// browser's File API from the folder the visitor picks; nothing is sent anywhere.
-import init, { Viewer } from "./pkg/maps_online.js";
+// Maps Online page logic: map list, viewer input. Maps come from a folder the visitor picks
+// (read with the File API, nothing is uploaded) or from the site's map repo (/api/repo, serve.ts).
+import { Viewer } from "./pkg/maps_online.js";
+import { wasm } from "./wasm.js";
 import { TEXT } from "./i18n.js";
 
 const $ = (s) => document.querySelector(s);
@@ -22,6 +23,7 @@ function applyLang() {
   document.querySelectorAll(".lang button").forEach((b) => b.classList.toggle("on", b.dataset.lang === lang));
   if (maps.length) renderLibrary();
   buildSettings();
+  showRepoState();
 }
 document.querySelectorAll(".lang button").forEach((b) => b.addEventListener("click", () => {
   lang = b.dataset.lang;
@@ -37,6 +39,43 @@ if (!("gpu" in navigator)) warn(t("err.webgpu"));
 // ---------- folder → map list ----------
 /** @type {{dir:string, man:any, files:Map<string,File>, version:string, missing:string[]}[]} */
 let maps = [];
+let folderMaps = [];
+let repoMaps = [];
+let repoState = "loading"; // loading | ok | off
+function mergeMaps() {
+  // newest season first (Y, then S, as numbers; maps without a season last), then the folder
+  // order of the repo (pvp01_…, pvp02_…)
+  maps = [...repoMaps, ...folderMaps].sort((a, b) => seasonDesc(a.version, b.version)
+    || a.dir.localeCompare(b.dir, "en", { numeric: true }) || (a.repo ? 0 : 1) - (b.repo ? 0 : 1));
+}
+function showRepoState() {
+  const el = $("#repo-state");
+  el.textContent = repoState === "ok" ? t("card.repo.count", { n: repoMaps.length }) : t(repoState === "off" ? "card.repo.off" : "card.repo.loading");
+  $("#repo-show").hidden = !(repoState === "ok" && repoMaps.length);
+}
+
+// maps from the site's git repo (served by serve.ts; a plain static host has no /api and this stays empty)
+function repoFile(dir, name) {
+  const url = `api/repo/file/${dir.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(name)}`;
+  const get = async () => { const r = await fetch(url); if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`); return r; };
+  return { arrayBuffer: async () => (await get()).arrayBuffer(), text: async () => (await get()).text() };
+}
+async function loadRepo() {
+  try {
+    const r = await fetch("api/repo/maps");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const { maps: list } = await r.json();
+    repoMaps = list.map(({ dir, version, man, files }) => {
+      const fm = new Map(files.map((f) => [f, repoFile(dir, f)]));
+      const missing = (man.parts || []).map((p) => p.file).filter((f) => !fm.has(f));
+      return { dir, man, files: fm, version: version || man.version || "", missing, repo: true };
+    });
+    repoState = "ok";
+  } catch { repoState = "off"; }
+  showRepoState();
+  mergeMaps();
+  if (maps.length) { $("#library").hidden = false; renderLibrary(); }
+}
 
 $("#pick-folder").addEventListener("change", async (e) => {
   const files = [...e.target.files];
@@ -60,37 +99,56 @@ $("#pick-folder").addEventListener("change", async (e) => {
       found.push({ dir, man, files: fm, version, missing });
     } catch { /* not a map.json of ours */ }
   }
-  found.sort((a, b) => (a.man.name || a.man.key).localeCompare(b.man.name || b.man.key) || verOrder(a.version) - verOrder(b.version));
-  maps = found;
+  folderMaps = found;
+  mergeMaps();
   $("#library").hidden = false;
+  if (!found.length) $("#map-grid").innerHTML = `<p class="empty">${t("lib.none")}</p>`;
   renderLibrary();
   $("#library").scrollIntoView({ behavior: "smooth" });
   e.target.value = "";
 });
 
-function verOrder(v) { const m = /^Y(\d+)S(\d+)$/.exec(v || ""); return m ? +m[1] * 10 + +m[2] : 999; }
+function verOrder(v) { const m = /^Y(\d+)S(\d+)$/.exec(v || ""); return m ? +m[1] * 100 + +m[2] : 1e6; }
+function seasonDesc(a, b) {
+  const x = verOrder(a), y = verOrder(b);
+  if (x === 1e6 || y === 1e6) return x - y; // no season: last
+  return y - x;
+}
 function fmtBytes(n) { return n > 1e9 ? (n / 1e9).toFixed(2) + " GB" : (n / 1e6).toFixed(0) + " MB"; }
 function fmtNum(n) { return new Intl.NumberFormat(lang).format(n); }
 
 function renderLibrary() {
   const sel = $("#ver-filter");
   const cur = sel.value;
-  const vers = [...new Set(maps.map((m) => m.version).filter(Boolean))].sort((a, b) => verOrder(a) - verOrder(b));
+  const vers = [...new Set(maps.map((m) => m.version).filter(Boolean))].sort(seasonDesc);
   sel.innerHTML = `<option value="">${t("lib.all")}</option>` + vers.map((v) => `<option${v === cur ? " selected" : ""}>${v}</option>`).join("");
   const q = $("#search").value.trim().toLowerCase();
   const list = maps.filter((m) => (!sel.value || m.version === sel.value) && (!q || `${m.man.name} ${m.man.key}`.toLowerCase().includes(q)));
   const grid = $("#map-grid");
   if (!maps.length) { grid.innerHTML = `<p class="empty">${t("lib.none")}</p>`; return; }
   grid.innerHTML = "";
+  let season = null;
   for (const m of list) {
-    const b = document.createElement("button");
+    if (m.version !== season) {
+      // one heading per season, as the folders in the repo
+      season = m.version;
+      const h = document.createElement("h3");
+      h.className = "season";
+      h.textContent = season || t("lib.noseason");
+      grid.appendChild(h);
+    }
+    const b = document.createElement("div");
     b.className = "map" + (m.missing.length ? " bad" : "");
+    b.tabIndex = 0;
+    b.setAttribute("role", "button");
     b.innerHTML = `<span class="ver">${esc(m.version || "—")}</span><h3>${esc(m.man.name || m.man.key)}</h3>
       <dl><dt>${t("lib.tris")}</dt><dd>${fmtNum(m.man.triangles || 0)}</dd>
       <dt>${t("lib.objects")}</dt><dd>${fmtNum(m.man.objects || 0)}</dd>
       <dt>${t("lib.size")}</dt><dd>${fmtBytes(m.man.total_bytes || 0)}</dd>
-      ${m.missing.length ? `<dt>${t("lib.missing")}</dt><dd>${m.missing.length}</dd>` : ""}</dl>`;
+      ${m.missing.length ? `<dt>${t("lib.missing")}</dt><dd>${m.missing.length}</dd>` : ""}</dl>
+      ${m.repo ? `<span class="stored">${t("lib.repo")}</span>` : ""}`;
     b.addEventListener("click", () => openMap(m));
+    b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMap(m); } });
     grid.appendChild(b);
   }
 }
@@ -114,12 +172,10 @@ function sizeCanvas() {
 }
 window.addEventListener("resize", sizeCanvas);
 
-let wasmReady = null;
 async function ensureViewer() {
   if (viewer) return viewer;
   if (!("gpu" in navigator)) throw new Error(t("err.webgpu"));
-  wasmReady ??= init();
-  await wasmReady;
+  await wasm();
   sizeCanvas();
   viewer = await Viewer.create(canvas);
   if (!viewer.has_bc()) warn(t("err.bc"));
@@ -310,3 +366,4 @@ function buildSettings() {
 function fmt(v, step) { const d = step < 0.001 ? 4 : step < 0.01 ? 3 : step < 1 ? 2 : 0; return (+v).toFixed(d); }
 
 applyLang();
+loadRepo();

@@ -7,7 +7,7 @@
 <meta name="description" content="Unofficial, fan-made 3D map explorer. Fly through maps with noclip, rendered on your own GPU. No game files are hosted on this site.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@600;700;800&family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -51,10 +51,13 @@
           <span data-i18n="card.pkg.button">Choose map folder</span>
         </label>
       </article>
-      <article class="card soon">
-        <div class="card-head"><span class="card-num">02</span><h2 data-i18n="card.game.title">From your game install</h2></div>
-        <p data-i18n="card.game.text">Point the site at your own Rainbow Six Siege installation and it converts the maps right here in your browser. Nothing is uploaded.</p>
-        <span class="badge" data-i18n="card.game.badge">In development</span>
+      <article class="card online">
+        <div class="card-head"><span class="card-num">02</span><h2 data-i18n="card.repo.title">Online maps</h2></div>
+        <p data-i18n="card.repo.text">Maps provided by this site open straight away, no files needed. They load into your browser when you open one.</p>
+        <p id="repo-state" class="card-note" data-i18n="card.repo.loading">Looking for online maps…</p>
+        <div class="card-actions">
+          <a id="repo-show" class="btn primary blue" href="#library" data-i18n="card.repo.button" hidden>Show maps</a>
+        </div>
       </article>
     </div>
   </section>
@@ -122,7 +125,7 @@
     <p data-i18n="disc.p1">Maps Online is an unofficial, non-commercial fan project made by the community. It is not affiliated with, endorsed, sponsored or approved by Ubisoft Entertainment.</p>
     <p data-i18n="disc.p2">Rainbow Six, Rainbow Six Siege, Tom Clancy's and Ubisoft are trademarks of Ubisoft Entertainment in the U.S. and/or other countries. Map names are used only to identify the maps. All game content, including models, textures and maps, belongs to its respective owners.</p>
     <p data-i18n="disc.p3">This website hosts no game files and uploads nothing. Maps are read from files on your own computer that you provide, and they are rendered locally by your browser. Only use files from a copy of the game you own.</p>
-    <p class="foot-small" data-i18n="disc.p4">Site code and interface are community work. Fonts: Barlow by Jeremy Tribby (SIL Open Font License).</p>
+    <p class="foot-small" data-i18n="disc.p4">Site code and interface are community work. Fonts: Saira Condensed by Omnibus-Type and Roboto by Christian Robertson, from Google Fonts under open licenses.</p>
   </div>
 </footer>
 
