@@ -24,6 +24,11 @@ bun serve.ts        # http://127.0.0.1:8080/  (WebGPU needs localhost or https)
 keeps a partial clone in `.repo-cache/` (file trees only), fetches a file's contents the first time someone opens it,
 and serves maps under `/api/repo/`; the token never reaches the browser. Without `.env` the page offers own files only.
 
+**Bug reports** (footer form): with `REPORT_GITHUB_TOKEN` set (token of a bot account), `serve.ts`
+posts reports as GitHub issues itself, so visitors need no account. Limits per IP and hour, a honeypot
+field and a minimum fill time keep bots out; @mentions are defused. Without the token the form opens the
+prefilled GitHub issue page instead. Settings in `.env.example`.
+
 ## Layout
 
 - `src/render.rs`, `src/*.wgsl`: renderer from the desktop viewer, on a plain canvas; the loader takes part files one by one

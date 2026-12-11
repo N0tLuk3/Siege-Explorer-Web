@@ -3,6 +3,10 @@
 import { Viewer } from "./pkg/maps_online.js";
 import { wasm } from "./wasm.js";
 import { TEXT } from "./i18n.js";
+import { setupReport, refreshReport } from "./report.js";
+
+// for the bug report's system info
+const reportCtx = { map: "", error: "", bc: undefined };
 
 const $ = (s) => document.querySelector(s);
 let lang = "en";
@@ -24,6 +28,7 @@ function applyLang() {
   if (maps.length) renderLibrary();
   buildSettings();
   showRepoState();
+  refreshReport();
 }
 document.querySelectorAll(".lang button").forEach((b) => b.addEventListener("click", () => {
   lang = b.dataset.lang;
@@ -117,15 +122,31 @@ function seasonDesc(a, b) {
 function fmtBytes(n) { return n > 1e9 ? (n / 1e9).toFixed(2) + " GB" : (n / 1e6).toFixed(0) + " MB"; }
 function fmtNum(n) { return new Intl.NumberFormat(lang).format(n); }
 
+let showAll = false;
+$("#show-all").addEventListener("click", () => {
+  showAll = !showAll;
+  renderLibrary();
+  if (!showAll) $("#library").scrollIntoView({ behavior: "smooth" });
+});
+
 function renderLibrary() {
   const sel = $("#ver-filter");
   const cur = sel.value;
   const vers = [...new Set(maps.map((m) => m.version).filter(Boolean))].sort(seasonDesc);
   sel.innerHTML = `<option value="">${t("lib.all")}</option>` + vers.map((v) => `<option${v === cur ? " selected" : ""}>${v}</option>`).join("");
   const q = $("#search").value.trim().toLowerCase();
-  const list = maps.filter((m) => (!sel.value || m.version === sel.value) && (!q || `${m.man.name} ${m.man.key}`.toLowerCase().includes(q)));
+  let list = maps.filter((m) => (!sel.value || m.version === sel.value) && (!q || `${m.man.name} ${m.man.key}`.toLowerCase().includes(q)));
+  // without a season filter or search: only the newest season (and own maps without one) until "show all"
+  const more = $("#show-all");
+  const canLimit = !sel.value && !q && vers.length > 1;
+  more.hidden = !canLimit;
+  if (canLimit) {
+    const older = list.filter((m) => m.version && m.version !== vers[0]);
+    if (!showAll) list = list.filter((m) => !m.version || m.version === vers[0]);
+    more.textContent = showAll ? t("lib.showlatest") : t("lib.showall", { n: older.length });
+  }
   const grid = $("#map-grid");
-  if (!maps.length) { grid.innerHTML = `<p class="empty">${t("lib.none")}</p>`; return; }
+  if (!maps.length) { grid.innerHTML = `<p class="empty">${t("lib.none")}</p>`; more.hidden = true; return; }
   grid.innerHTML = "";
   let season = null;
   for (const m of list) {
@@ -197,8 +218,11 @@ async function openMap(m) {
   $("#v-load").hidden = false;
   $("#v-info").hidden = true;
   setLoad(0, t("load.gpu"));
+  reportCtx.map = `${m.man.name || m.man.key} (${m.version || "no season"}, ${m.repo ? `online: ${m.dir}` : "own files"})`;
+  reportCtx.error = "";
   try {
     const v = await ensureViewer();
+    reportCtx.bc = v.has_bc();
     v.begin_load();
     // scene part first (it lists the textures), then geometry, then textures
     const rank = (f) => (f.startsWith("scene") ? 0 : f.startsWith("geo") ? 1 : 2);
@@ -220,7 +244,8 @@ async function openMap(m) {
     $("#v-hint").hidden = false;
     startLoop();
   } catch (err) {
-    setLoad(0, t("err.load", { e: err?.message ?? String(err) }));
+    reportCtx.error = err?.message ?? String(err);
+    setLoad(0, t("err.load", { e: reportCtx.error }));
   }
 }
 
@@ -367,3 +392,4 @@ function fmt(v, step) { const d = step < 0.001 ? 4 : step < 0.01 ? 3 : step < 1 
 
 applyLang();
 loadRepo();
+setupReport({ t, context: () => reportCtx });

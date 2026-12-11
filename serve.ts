@@ -12,6 +12,19 @@ if (await envFile.exists()) {
   }
 }
 const { handleRepo, warmRepo, repoStatus } = await import("./repo.ts");
+const { handleReport, reportEnabled } = await import("./report.ts");
+
+// public web address of the project repo for the footer link and bug reports: SITE_REPO_URL,
+// else the maps repo. Credentials and ".git" are dropped; only https URLs are passed on.
+function repoWebUrl() {
+  try {
+    const u = new URL((process.env.SITE_REPO_URL || process.env.MAPS_REPO_URL || "").trim());
+    if (u.protocol !== "https:") return "";
+    u.username = ""; u.password = ""; u.search = ""; u.hash = "";
+    return u.toString().replace(/\.git$/, "").replace(/\/$/, "");
+  } catch { return ""; }
+}
+const site = { repo: repoWebUrl() };
 
 const root = here + "/web/";
 const port = Number(process.env.PORT ?? 8080);
@@ -19,9 +32,12 @@ Bun.serve({
   port,
   hostname: "127.0.0.1",
   idleTimeout: 255, // large part files are streamed from git and can take a while
-  async fetch(req) {
+  async fetch(req, server) {
     let path = decodeURIComponent(new URL(req.url).pathname);
     if (path.includes("..")) return new Response("bad path", { status: 400 });
+    if (path === "/api/site") return Response.json(site);
+    const rep = await handleReport(req, server.requestIP(req)?.address ?? "");
+    if (rep) return rep;
     const api = await handleRepo(path);
     if (api) return api;
     if (path.endsWith("/")) path += "index.html";
@@ -33,4 +49,4 @@ Bun.serve({
   },
 });
 warmRepo();
-console.log(`Maps Online on http://127.0.0.1:${port}/` + (repoStatus().enabled ? " (maps repo on)" : ""));
+console.log(`Maps Online on http://127.0.0.1:${port}/` + (repoStatus().enabled ? " (maps repo on)" : "") + (reportEnabled ? " (reports on)" : ""));
