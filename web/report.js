@@ -3,7 +3,7 @@
 //    need no GitHub account,
 // 2. without the bot: the repo's "new issue" page opens prefilled, the visitor posts it,
 // 3. without a GitHub repo: an e-mail.
-const MAIL = "siege.explorer@notluke.de";
+const MAIL = "mail@r6siege.net";
 const $ = (s) => document.querySelector(s);
 
 let repo = ""; // https://github.com/owner/name, from /api/site
@@ -15,13 +15,15 @@ let context = () => ({});
 export async function setupReport(opts) {
   t = opts.t;
   context = opts.context;
+  let mapsRepo = "";
   try {
     const [s, r] = await Promise.all([fetch("api/site"), fetch("api/report/info")]);
-    if (s.ok) repo = (await s.json()).repo || "";
+    if (s.ok) { const j = await s.json(); repo = j.repo || ""; mapsRepo = j.maps || ""; }
     if (r.ok) bot = !!(await r.json()).enabled;
   } catch { /* static host: no /api */ }
-  const link = $("#foot-repo");
-  if (repo) { link.href = repo; link.hidden = false; }
+  for (const [id, url] of [["#foot-repo", repo], ["#foot-maps", mapsRepo]]) {
+    if (url) { $(id).href = url; $(id).hidden = false; }
+  }
 
   const dlg = $("#report");
   const form = $("#report-form");

@@ -14,3 +14,6 @@ else
 fi
 wasm-bindgen --target web --no-typescript --out-dir web/pkg "target/wasm32-unknown-unknown/$dir/maps_online.wasm"
 ls -la web/pkg
+
+# third-party licence page (web/lizenzen.html)
+bun licenses.ts

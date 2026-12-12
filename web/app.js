@@ -25,6 +25,8 @@ function applyLang() {
   document.querySelectorAll("[data-i18n-html]").forEach((el) => { el.innerHTML = t(el.dataset.i18nHtml); });
   document.querySelectorAll("[data-i18n-ph]").forEach((el) => { el.placeholder = t(el.dataset.i18nPh); });
   document.querySelectorAll(".lang button").forEach((b) => b.classList.toggle("on", b.dataset.lang === lang));
+  // legal pages hold both languages: link straight to the matching part
+  document.querySelectorAll('a[href*="impressum.html"], a[href*="datenschutz.html"], a[href*="lizenzen.html"]').forEach((a) => { a.hash = lang === "de" ? "" : "en"; });
   if (maps.length) renderLibrary();
   buildSettings();
   showRepoState();

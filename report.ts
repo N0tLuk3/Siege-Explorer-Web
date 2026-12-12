@@ -1,9 +1,9 @@
 // Bug reports from the site's form, posted as GitHub issues by a dedicated bot account, so
 // visitors need no GitHub account. The bot's token stays on the server (.env).
 //
-// .env:  REPORT_GITHUB_TOKEN  token of the bot account (classic token, scope public_repo is enough
-//                             for a public repo; add the bot as collaborator for labels)
-//        REPORT_REPO          owner/name (default: SITE_REPO_URL or MAPS_REPO_URL on github.com)
+// .env:  REPORT_GITHUB_TOKEN  token of the bot account (classic token; scope public_repo for a public
+//                             repo, repo for a private one the bot can access; add the bot as collaborator for labels)
+//        REPORT_REPO          owner/name (default: the website repo, SITE_REPO_URL)
 //        REPORT_LIMIT         reports per IP and hour (default 5)
 //        TRUST_PROXY          1 = take the visitor IP from X-Forwarded-For (behind a reverse proxy)
 const env = process.env;
@@ -16,7 +16,8 @@ function repoFromUrl(s: string) {
   const m = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(s.trim());
   return m ? `${m[1]}/${m[2]}` : "";
 }
-const repo = env.REPORT_REPO?.trim() || repoFromUrl(env.SITE_REPO_URL || env.MAPS_REPO_URL || "");
+const repo = env.REPORT_REPO?.trim() || repoFromUrl(env.SITE_REPO_URL ?? "");
+export const reportRepo = repo;
 export const reportEnabled = token !== "" && /^[\w.-]+\/[\w.-]+$/.test(repo);
 
 // per-IP counter for the last hour (kept in memory; a restart clears it)
@@ -30,6 +31,12 @@ function allowed(ip: string) {
   if (hits.size > 10_000) hits.clear(); // keep memory bounded
   return true;
 }
+
+// forget IPs whose last report is over an hour old (the privacy notice promises this)
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, list] of hits) if (!list.some((t) => now - t < 3_600_000)) hits.delete(ip);
+}, 5 * 60_000).unref();
 
 /** user text into the issue: no @mentions (no pings), no HTML comments, trimmed and capped */
 function clean(s: unknown, max: number) {
@@ -72,7 +79,9 @@ export async function handleReport(req: Request, ip: string): Promise<Response |
       "User-Agent": "siege-explorer-report",
     },
     body: JSON.stringify({ title: `${bug ? "[Bug]" : "[Feature]"} ${title}`, body: parts.join("\n\n"), labels: [bug ? "bug" : "enhancement"] }),
-  });
+    signal: AbortSignal.timeout(15_000),
+  }).catch((e) => { console.error(`report: GitHub not reachable: ${(e as Error).message}`); return null; });
+  if (!r) return Response.json({ error: "github" }, { status: 502 });
   if (!r.ok) {
     console.error(`report: GitHub answered ${r.status}: ${(await r.text()).slice(0, 300)}`);
     return Response.json({ error: "github" }, { status: 502 });
