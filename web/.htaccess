@@ -1,0 +1,11 @@
+# WebAssembly must be sent with this type
+AddType application/wasm .wasm
+# never serve hidden files (.env, .git)
+<IfModule mod_rewrite.c>
+RewriteEngine On
+RewriteRule "(^|/)\.(?!well-known)" - [F]
+</IfModule>
+# let browsers check for new versions after an upload
+<IfModule mod_headers.c>
+Header set Cache-Control "no-cache"
+</IfModule>

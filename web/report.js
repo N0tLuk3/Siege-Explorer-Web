@@ -1,12 +1,12 @@
 // Bug report / feature request form. Three ways out, best first:
-// 1. the server posts it as a GitHub issue from the site's bot account (/api/report): visitors
+// 1. the server posts it as a GitHub issue from the site's bot account (api/report.php): visitors
 //    need no GitHub account,
 // 2. without the bot: the repo's "new issue" page opens prefilled, the visitor posts it,
 // 3. without a GitHub repo: an e-mail.
 const MAIL = "mail@r6siege.net";
 const $ = (s) => document.querySelector(s);
 
-let repo = ""; // https://github.com/owner/name, from /api/site
+let repo = ""; // https://github.com/owner/name, from the footer link
 let bot = false; // server posts issues itself
 let openedAt = 0;
 let t = (k) => k;
@@ -15,15 +15,11 @@ let context = () => ({});
 export async function setupReport(opts) {
   t = opts.t;
   context = opts.context;
-  let mapsRepo = "";
+  repo = $("#foot-repo").href;
   try {
-    const [s, r] = await Promise.all([fetch("api/site"), fetch("api/report/info")]);
-    if (s.ok) { const j = await s.json(); repo = j.repo || ""; mapsRepo = j.maps || ""; }
+    const r = await fetch("api/report.php");
     if (r.ok) bot = !!(await r.json()).enabled;
-  } catch { /* static host: no /api */ }
-  for (const [id, url] of [["#foot-repo", repo], ["#foot-maps", mapsRepo]]) {
-    if (url) { $(id).href = url; $(id).hidden = false; }
-  }
+  } catch { /* no PHP here: the form opens GitHub instead */ }
 
   const dlg = $("#report");
   const form = $("#report-form");
@@ -99,7 +95,7 @@ async function post(form) {
   note.classList.remove("bad");
   note.textContent = t("rep.sending");
   try {
-    const r = await fetch("api/report", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fields(form)) });
+    const r = await fetch("api/report.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fields(form)) });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(r.status === 429 ? t("rep.err.rate") : t("rep.err.send"));
     showDone(j.url || "");

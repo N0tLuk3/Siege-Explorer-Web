@@ -1,7 +1,10 @@
 /target
 /web/pkg
-# repo access token and the server's partial clone of the maps repo
+# token of the report bot, and what the web space stores itself
 .env
+/web/api/config.php
+/web/api/data/*
+!/web/api/data/.htaccess
 /.repo-cache
 # never commit game data: map packages are loaded from the visitor's own computer
 *.r6p

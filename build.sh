@@ -17,3 +17,6 @@ ls -la web/pkg
 
 # third-party licence page (web/lizenzen.html)
 bun licenses.ts
+
+# list of the online maps (web/maps.json)
+bun maps-list.ts

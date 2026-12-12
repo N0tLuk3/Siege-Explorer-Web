@@ -1,5 +1,6 @@
-// Maps Online page logic: map list, viewer input. Maps come from a folder the visitor picks
-// (read with the File API, nothing is uploaded) or from the site's map repo (/api/repo, serve.ts).
+// Siege Explorer page logic: map list, viewer input. Maps come from a folder the visitor picks
+// (read with the File API, nothing is uploaded) or from the map repo on GitHub: the list is
+// fetched from this site (api/maps.php), the map files straight from GitHub.
 import { Viewer } from "./pkg/maps_online.js";
 import { wasm } from "./wasm.js";
 import { TEXT } from "./i18n.js";
@@ -31,6 +32,7 @@ function applyLang() {
   buildSettings();
   showRepoState();
   refreshReport();
+  if (gpuIssue) warn(t(gpuIssue));
 }
 document.querySelectorAll(".lang button").forEach((b) => b.addEventListener("click", () => {
   lang = b.dataset.lang;
@@ -41,7 +43,15 @@ document.querySelectorAll(".lang button").forEach((b) => b.addEventListener("cli
 // ---------- WebGPU support ----------
 const gpuWarn = $("#gpu-warn");
 function warn(msg) { gpuWarn.hidden = false; gpuWarn.textContent = msg; }
-if (!("gpu" in navigator)) warn(t("err.webgpu"));
+/** "" when a map can be drawn, else the text key of the reason */
+async function gpuProblem() {
+  if (!("gpu" in navigator)) return "err.webgpu";
+  // the browser knows WebGPU but may hand out no graphics card (hardware acceleration off, blocked driver)
+  const a = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }).catch(() => null);
+  return a ? "" : "err.adapter";
+}
+let gpuIssue = "";
+gpuProblem().then((k) => { gpuIssue = k; if (k) warn(t(k)); });
 
 // ---------- folder → map list ----------
 /** @type {{dir:string, man:any, files:Map<string,File>, version:string, missing:string[]}[]} */
@@ -61,19 +71,31 @@ function showRepoState() {
   $("#repo-show").hidden = !(repoState === "ok" && repoMaps.length);
 }
 
-// maps from the site's git repo (served by serve.ts; a plain static host has no /api and this stays empty)
-function repoFile(dir, name) {
-  const url = `api/repo/file/${dir.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(name)}`;
-  const get = async () => { const r = await fetch(url); if (!r.ok) throw new Error(`${name}: HTTP ${r.status}`); return r; };
+// online maps: a file is fetched from GitHub when a map is opened
+function repoFile(url, name) {
+  const get = async () => {
+    const r = await fetch(url, { referrerPolicy: "no-referrer", credentials: "omit" });
+    if (!r.ok) throw new Error(r.status === 429 ? t("err.busy") : `${name}: HTTP ${r.status}`);
+    return r;
+  };
   return { arrayBuffer: async () => (await get()).arrayBuffer(), text: async () => (await get()).text() };
+}
+async function mapList() {
+  // maps.json is the list from the last upload, for when PHP is missing or GitHub is down
+  for (const url of ["api/maps.php", "maps.json"]) {
+    try {
+      const r = await fetch(url);
+      if (r.ok) { const j = await r.json(); if (Array.isArray(j.maps)) return j; }
+    } catch { /* try the next one */ }
+  }
+  throw new Error("no map list");
 }
 async function loadRepo() {
   try {
-    const r = await fetch("api/repo/maps");
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const { maps: list } = await r.json();
+    const { base, maps: list } = await mapList();
     repoMaps = list.map(({ dir, version, man, files }) => {
-      const fm = new Map(files.map((f) => [f, repoFile(dir, f)]));
+      const at = base + dir.split("/").map(encodeURIComponent).join("/") + "/";
+      const fm = new Map(files.map((f) => [f, repoFile(at + encodeURIComponent(f), f)]));
       const missing = (man.parts || []).map((p) => p.file).filter((f) => !fm.has(f));
       return { dir, man, files: fm, version: version || man.version || "", missing, repo: true };
     });
@@ -197,7 +219,8 @@ window.addEventListener("resize", sizeCanvas);
 
 async function ensureViewer() {
   if (viewer) return viewer;
-  if (!("gpu" in navigator)) throw new Error(t("err.webgpu"));
+  const problem = await gpuProblem();
+  if (problem) throw new Error(t(problem));
   await wasm();
   sizeCanvas();
   viewer = await Viewer.create(canvas);

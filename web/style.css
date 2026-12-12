@@ -291,3 +291,7 @@ html:has(.legal) { scroll-behavior: auto; } /* jump to #en straight away, before
 .foot-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-left: auto; }
 .foot-links .foot-actions .btn { margin-left: 0; }
 @media (max-width: 640px) { .foot-actions { margin-left: 0; } }
+
+/* hardware acceleration notice */
+.hw-note { max-width: 40em; margin: 14px 0 0; color: var(--dim); font-size: 14.5px; }
+.hw-note b { color: var(--text); }

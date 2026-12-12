@@ -1,0 +1,4 @@
+# only maps.php and report.php may be opened
+<FilesMatch "^(common|config|config\.example)\.php$">
+Require all denied
+</FilesMatch>
