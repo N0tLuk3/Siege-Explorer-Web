@@ -4,7 +4,8 @@
 import { Viewer } from "./pkg/maps_online.js";
 import { wasm } from "./wasm.js";
 import { TEXT } from "./i18n.js";
-import { setupReport, refreshReport } from "./report.js";
+import { setupReport, refreshReport, openReport } from "./report.js";
+import { PLANS } from "./plans.js";
 
 // for the bug report's system info
 const reportCtx = { map: "", error: "", bc: undefined };
@@ -20,6 +21,18 @@ function t(key, vars = {}) {
   return s;
 }
 
+// a random floor plan in the page header on every visit: first the season, so each one comes up
+// equally often, then one of its maps
+const pick = (a) => a[Math.floor(Math.random() * a.length)];
+const planSeason = pick([...new Set(PLANS.map((p) => p[3]))]);
+const [planFile, planMap, planFloor] = pick(PLANS.filter((p) => p[3] === planSeason));
+$("#plan").src = `plans/${planFile}.svg`;
+function showPlanName() {
+  const name = `${planMap}, ${t("floor." + planFloor)} (${`${planSeason} ${seasonName(planSeason)}`.trim()})`;
+  $("#plan-name").textContent = name;
+  $("#plan").alt = t("intro.planalt", { p: name });
+}
+
 function applyLang() {
   document.documentElement.lang = lang;
   document.querySelectorAll("[data-i18n]").forEach((el) => { el.textContent = t(el.dataset.i18n); });
@@ -30,6 +43,7 @@ function applyLang() {
   document.querySelectorAll('a[href*="impressum.html"], a[href*="datenschutz.html"], a[href*="lizenzen.html"]').forEach((a) => { a.hash = lang === "de" ? "" : "en"; });
   if (maps.length) renderLibrary();
   buildSettings();
+  showPlanName();
   showRepoState();
   refreshReport();
   if (gpuIssue) warn(t(gpuIssue));
@@ -60,15 +74,15 @@ let folderMaps = [];
 let repoMaps = [];
 let repoState = "loading"; // loading | ok | off
 function mergeMaps() {
-  // newest season first (Y, then S, as numbers; maps without a season last), then the folder
+  // own maps on top, then newest season first (Y, then S, as numbers; maps without a season last), then the folder
   // order of the repo (pvp01_…, pvp02_…)
-  maps = [...repoMaps, ...folderMaps].sort((a, b) => seasonDesc(a.version, b.version)
-    || a.dir.localeCompare(b.dir, "en", { numeric: true }) || (a.repo ? 0 : 1) - (b.repo ? 0 : 1));
+  maps = [...folderMaps, ...repoMaps].sort((a, b) => (a.repo ? 1 : 0) - (b.repo ? 1 : 0) || seasonDesc(a.version, b.version)
+    || a.dir.localeCompare(b.dir, "en", { numeric: true }));
 }
 function showRepoState() {
   const el = $("#repo-state");
-  el.textContent = repoState === "ok" ? t("card.repo.count", { n: repoMaps.length }) : t(repoState === "off" ? "card.repo.off" : "card.repo.loading");
-  $("#repo-show").hidden = !(repoState === "ok" && repoMaps.length);
+  el.hidden = repoState === "ok";
+  el.textContent = t(repoState === "off" ? "card.repo.off" : "card.repo.loading");
 }
 
 // online maps: a file is fetched from GitHub when a map is opened
@@ -103,7 +117,7 @@ async function loadRepo() {
   } catch { repoState = "off"; }
   showRepoState();
   mergeMaps();
-  if (maps.length) { $("#library").hidden = false; renderLibrary(); }
+  if (maps.length) renderLibrary();
 }
 
 $("#pick-folder").addEventListener("change", async (e) => {
@@ -130,10 +144,9 @@ $("#pick-folder").addEventListener("change", async (e) => {
   }
   folderMaps = found;
   mergeMaps();
-  $("#library").hidden = false;
-  if (!found.length) $("#map-grid").innerHTML = `<p class="empty">${t("lib.none")}</p>`;
+  if (!found.length) alert(t("lib.none"));
   renderLibrary();
-  $("#library").scrollIntoView({ behavior: "smooth" });
+  $("#maps").scrollIntoView();
   e.target.value = "";
 });
 
@@ -146,55 +159,61 @@ function seasonDesc(a, b) {
 function fmtBytes(n) { return n > 1e9 ? (n / 1e9).toFixed(2) + " GB" : (n / 1e6).toFixed(0) + " MB"; }
 function fmtNum(n) { return new Intl.NumberFormat(lang).format(n); }
 
+// the game's own names for its seasons
+const SEASONS = {
+  Y1S1: "Black Ice", Y1S2: "Dust Line", Y1S3: "Skull Rain", Y1S4: "Red Crow", Y2S1: "Velvet Shell", Y2S2: "Health", Y2S3: "Blood Orchid", Y2S4: "White Noise",
+  Y3S1: "Chimera", Y3S2: "Para Bellum", Y3S3: "Grim Sky", Y3S4: "Wind Bastion", Y4S1: "Burnt Horizon", Y4S2: "Phantom Sight", Y4S3: "Ember Rise", Y4S4: "Shifting Tides",
+  Y5S1: "Void Edge", Y5S2: "Steel Wave", Y5S3: "Shadow Legacy", Y5S4: "Neon Dawn", Y6S1: "Crimson Heist", Y6S2: "North Star", Y6S3: "Crystal Guard", Y6S4: "High Calibre",
+  Y7S1: "Demon Veil", Y7S2: "Vector Glare", Y7S3: "Brutal Swarm", Y7S4: "Solar Raid", Y8S1: "Commanding Force", Y8S2: "Dread Factor", Y8S3: "Heavy Mettle", Y8S4: "Deep Freeze",
+  Y9S1: "Deadly Omen", Y9S2: "New Blood", Y9S3: "Twin Shells", Y9S4: "Collision Point",
+};
+const seasonName = (v) => (v === "Y1S0" ? t("lib.launch") : SEASONS[v] || "");
+
 let showAll = false;
 $("#show-all").addEventListener("click", () => {
   showAll = !showAll;
   renderLibrary();
-  if (!showAll) $("#library").scrollIntoView({ behavior: "smooth" });
+  if (!showAll) $("#maps").scrollIntoView();
 });
 
 function renderLibrary() {
   const sel = $("#ver-filter");
   const cur = sel.value;
   const vers = [...new Set(maps.map((m) => m.version).filter(Boolean))].sort(seasonDesc);
-  sel.innerHTML = `<option value="">${t("lib.all")}</option>` + vers.map((v) => `<option${v === cur ? " selected" : ""}>${v}</option>`).join("");
+  sel.innerHTML = `<option value="">${t("lib.all")}</option>` + vers.map((v) => `<option value="${esc(v)}"${v === cur ? " selected" : ""}>${esc(`${v} ${seasonName(v)}`.trim())}</option>`).join("");
   const q = $("#search").value.trim().toLowerCase();
-  let list = maps.filter((m) => (!sel.value || m.version === sel.value) && (!q || `${m.man.name} ${m.man.key}`.toLowerCase().includes(q)));
-  // without a season filter or search: only the newest season (and own maps without one) until "show all"
+  let list = maps.filter((m) => (!sel.value || m.version === sel.value) && (!q || `${m.man.name} ${m.man.key} ${m.version} ${seasonName(m.version)}`.toLowerCase().includes(q)));
+  // without a season filter or search: own maps and the newest online season, until "show older"
   const more = $("#show-all");
-  const canLimit = !sel.value && !q && vers.length > 1;
-  more.hidden = !canLimit;
-  if (canLimit) {
-    const older = list.filter((m) => m.version && m.version !== vers[0]);
-    if (!showAll) list = list.filter((m) => !m.version || m.version === vers[0]);
+  const newest = repoMaps.map((m) => m.version).filter(Boolean).sort(seasonDesc)[0];
+  const older = list.filter((m) => m.repo && m.version && m.version !== newest);
+  more.hidden = !!(sel.value || q || !older.length);
+  if (!more.hidden) {
+    if (!showAll) list = list.filter((m) => !older.includes(m));
     more.textContent = showAll ? t("lib.showlatest") : t("lib.showall", { n: older.length });
   }
-  const grid = $("#map-grid");
-  if (!maps.length) { grid.innerHTML = `<p class="empty">${t("lib.none")}</p>`; more.hidden = true; return; }
-  grid.innerHTML = "";
-  let season = null;
+  const box = $("#map-grid");
+  box.innerHTML = list.length || !maps.length ? "" : `<p class="empty">${t("lib.nomatch")}</p>`;
+  // one block per season, as the folders in the repo
+  let group = null, tiles = null;
   for (const m of list) {
-    if (m.version !== season) {
-      // one heading per season, as the folders in the repo
-      season = m.version;
-      const h = document.createElement("h3");
-      h.className = "season";
-      h.textContent = season || t("lib.noseason");
-      grid.appendChild(h);
+    const g = m.repo ? m.version : "own";
+    if (g !== group) {
+      group = g;
+      const sec = document.createElement("section");
+      sec.className = "season";
+      const title = m.repo ? (m.version ? `${esc(seasonName(m.version) || m.version)} <small>${esc(m.version)}</small>` : t("lib.noseason")) : t("lib.own");
+      sec.innerHTML = `<h3>${title}</h3><div class="tiles"></div>`;
+      tiles = sec.lastElementChild;
+      box.appendChild(sec);
     }
-    const b = document.createElement("div");
+    const b = document.createElement("button");
+    b.type = "button";
     b.className = "map" + (m.missing.length ? " bad" : "");
-    b.tabIndex = 0;
-    b.setAttribute("role", "button");
-    b.innerHTML = `<span class="ver">${esc(m.version || "—")}</span><h3>${esc(m.man.name || m.man.key)}</h3>
-      <dl><dt>${t("lib.tris")}</dt><dd>${fmtNum(m.man.triangles || 0)}</dd>
-      <dt>${t("lib.objects")}</dt><dd>${fmtNum(m.man.objects || 0)}</dd>
-      <dt>${t("lib.size")}</dt><dd>${fmtBytes(m.man.total_bytes || 0)}</dd>
-      ${m.missing.length ? `<dt>${t("lib.missing")}</dt><dd>${m.missing.length}</dd>` : ""}</dl>
-      ${m.repo ? `<span class="stored">${t("lib.repo")}</span>` : ""}`;
+    const info = [m.repo ? "" : m.version, fmtBytes(m.man.total_bytes || 0), m.missing.length ? `${t("lib.missing")}: ${m.missing.length}` : ""].filter(Boolean).join(", ");
+    b.innerHTML = `<b>${esc(m.man.name || m.man.key)}</b><span>${esc(info)}</span>`;
     b.addEventListener("click", () => openMap(m));
-    b.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMap(m); } });
-    grid.appendChild(b);
+    tiles.appendChild(b);
   }
 }
 $("#ver-filter").addEventListener("change", renderLibrary);
@@ -234,9 +253,29 @@ function setLoad(frac, text) {
   $("#load-text").textContent = text;
 }
 
-async function openMap(m) {
+// the map in the viewer stays loaded when the viewer is minimized, so it opens again at once
+let shown = null; // the map in the viewer
+let ready = false; // ... and it has finished loading
+let loadId = 0; // a newer load or "close map" stops an older load
+
+function showViewer() {
   $("#viewer").hidden = false;
+  $("#v-mini").hidden = true;
   document.body.style.overflow = "hidden";
+}
+
+async function openMap(m) {
+  if (m === shown) {
+    // the minimized map: back to it, camera where it was
+    showViewer();
+    if (ready) { $("#v-hint").hidden = false; startLoop(); }
+    return;
+  }
+  const id = ++loadId;
+  shown = m;
+  ready = false;
+  running = false;
+  showViewer();
   $("#v-name").textContent = m.man.name || m.man.key;
   $("#v-ver").textContent = m.version;
   $("#load-name").textContent = m.man.name || m.man.key;
@@ -257,31 +296,61 @@ async function openMap(m) {
       if (!f) throw new Error(t("err.part", { f: parts[i].file }));
       setLoad(i / (parts.length + 1), t("load.read", { f: parts[i].file, i: i + 1, n: parts.length }));
       const bytes = new Uint8Array(await f.arrayBuffer());
+      if (id !== loadId) return; // another map was opened, or this one closed
       v.add_part(bytes);
       await new Promise((r) => setTimeout(r, 0)); // let the progress bar paint
     }
     setLoad(parts.length / (parts.length + 1), t("load.build"));
     await new Promise((r) => setTimeout(r, 30));
-    const info = JSON.parse(v.finish_load(await m.files.get("map.json").text()));
+    const manifest = await m.files.get("map.json").text();
+    if (id !== loadId) return;
+    const info = JSON.parse(v.finish_load(manifest));
     if (info.name) $("#v-name").textContent = info.name;
     if (info.missing_textures > 0) console.info(t("err.textures", { n: info.missing_textures }));
+    ready = true;
     $("#v-load").hidden = true;
     $("#v-hint").hidden = false;
-    startLoop();
+    if (!$("#viewer").hidden) startLoop(); // minimized while loading: draws once opened again
   } catch (err) {
+    if (id !== loadId) return;
     reportCtx.error = err?.message ?? String(err);
     setLoad(0, t("err.load", { e: reportCtx.error }));
   }
 }
 
-function closeViewer() {
+/** "← Maps": the map stays loaded, a bar at the bottom brings it back */
+function minimizeViewer() {
   if (document.pointerLockElement) document.exitPointerLock();
   running = false;
-  if (viewer) viewer.unload();
+  viewer?.clear_keys();
   $("#viewer").hidden = true;
   document.body.style.overflow = "";
+  $("#mini-name").textContent = `${$("#v-name").textContent} ${shown?.version || ""}`.trim();
+  $("#v-mini").hidden = !shown;
 }
-$("#v-close").addEventListener("click", closeViewer);
+/** unloads the map and frees the graphics memory */
+function closeMap() {
+  loadId++;
+  running = false;
+  shown = null;
+  ready = false;
+  viewer?.unload();
+  $("#v-mini").hidden = true;
+}
+$("#v-close").addEventListener("click", minimizeViewer);
+$("#mini-open").addEventListener("click", () => { if (shown) openMap(shown); });
+$("#mini-close").addEventListener("click", closeMap);
+$("#v-report").addEventListener("click", () => {
+  if (document.pointerLockElement) document.exitPointerLock();
+  viewer?.clear_keys();
+  openReport();
+});
+/** where the camera is, for bug reports from the 3D view */
+function cameraPosition() {
+  if (!viewer || !ready) return "";
+  const h = JSON.parse(viewer.hud());
+  return `x ${h.x.toFixed(1)}, y ${h.y.toFixed(1)}, z ${h.z.toFixed(1)}`;
+}
 $("#v-home").addEventListener("click", () => viewer?.reset_view());
 $("#v-spawn").addEventListener("click", () => viewer?.go_spawn());
 $("#v-settings-btn").addEventListener("click", () => {
@@ -345,7 +414,8 @@ canvas.addEventListener("wheel", (e) => { e.preventDefault(); viewer?.wheel(e.de
 // keys go to the viewer while it is open (Ctrl is left out: Ctrl+W would close the tab)
 const FLY_KEYS = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyE", "KeyQ", "KeyC", "Space", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight"]);
 window.addEventListener("keydown", (e) => {
-  if (!viewer || $("#viewer").hidden || e.target.closest?.("input, select")) return;
+  // not while typing, e.g. a bug report opened from the 3D view
+  if (!viewer || $("#viewer").hidden || $("#report").open || e.target.closest?.("input, select, textarea")) return;
   if (FLY_KEYS.has(e.code)) { e.preventDefault(); viewer.key(e.code, true); }
   if (e.code === "KeyF" && document.pointerLockElement === canvas) showPick(viewer.pick(-1, -1));
 });
@@ -417,4 +487,4 @@ function fmt(v, step) { const d = step < 0.001 ? 4 : step < 0.01 ? 3 : step < 1 
 
 applyLang();
 loadRepo();
-setupReport({ t, context: () => reportCtx });
+setupReport({ t, context: () => ({ ...reportCtx, pos: cameraPosition() }) });

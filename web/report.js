@@ -23,14 +23,7 @@ export async function setupReport(opts) {
 
   const dlg = $("#report");
   const form = $("#report-form");
-  $("#open-report").addEventListener("click", () => {
-    form.reset();
-    showDone(null);
-    refresh();
-    openedAt = Date.now();
-    dlg.showModal();
-    form.elements.title.focus();
-  });
+  $("#open-report").addEventListener("click", openReport);
   $("#report-close").addEventListener("click", () => dlg.close());
   $("#report-cancel").addEventListener("click", () => dlg.close());
   $("#rep-done-close").addEventListener("click", () => dlg.close());
@@ -43,6 +36,17 @@ export async function setupReport(opts) {
     openExternal(form);
     dlg.close();
   });
+}
+
+/** opens an empty form (from the page or from the 3D view) */
+export function openReport() {
+  const form = $("#report-form");
+  form.reset();
+  showDone(null);
+  refresh();
+  openedAt = Date.now();
+  $("#report").showModal();
+  form.elements.title.focus();
 }
 
 /** language switch: texts that are built in code */
@@ -59,6 +63,7 @@ function systemInfo() {
     `Screen: ${screen.width}×${screen.height} @${window.devicePixelRatio || 1}x`,
     `Page language: ${document.documentElement.lang}`,
     c.map ? `Last map: ${c.map}` : "",
+    c.pos ? `Camera position: ${c.pos}` : "",
     c.error ? `Last error: ${c.error}` : "",
   ].filter(Boolean).join("\n");
 }
@@ -91,13 +96,19 @@ function fields(form) {
 async function post(form) {
   const btn = form.querySelector('button[type="submit"]');
   const note = $("#rep-note");
+  const f = fields(form);
+  if ([...f.title].length < 3 || [...f.desc].length < 3) {
+    note.classList.add("bad");
+    note.textContent = t("rep.err.short");
+    return;
+  }
   btn.disabled = true;
   note.classList.remove("bad");
   note.textContent = t("rep.sending");
   try {
-    const r = await fetch("api/report.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fields(form)) });
+    const r = await fetch("api/report.php", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(r.status === 429 ? t("rep.err.rate") : t("rep.err.send"));
+    if (!r.ok) throw new Error(r.status === 429 ? t("rep.err.rate") : j.error === "missing" ? t("rep.err.short") : t("rep.err.send") + (j.status ? ` (GitHub ${j.status})` : ""));
     showDone(j.url || "");
   } catch (err) {
     note.classList.add("bad");

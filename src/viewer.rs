@@ -41,6 +41,8 @@ pub struct Viewer {
     look: (f32, f32),
     wheel: f32,
     home: (Vec3, f32, f32),
+    /// standing point in front of the building (computed when loading)
+    spawn: Option<(Vec3, f32)>,
     // look
     sun_az: f32,
     sun_el: f32,
@@ -102,7 +104,7 @@ impl Viewer {
         Ok(Viewer {
             device, queue, surface, config, v3d, loader: None, manifest: None, missing_textures: 0, bc,
             pos: Vec3::new(0.0, 0.0, 6.0), yaw: 0.0, pitch: -0.1, speed: BASE_SPEED, flying: false, fov: 87.0, mouse_scale: 1.0, invert: false,
-            keys: HashSet::new(), look: (0.0, 0.0), wheel: 0.0, home: (Vec3::new(0.0, 0.0, 6.0), 0.0, -0.1),
+            keys: HashSet::new(), look: (0.0, 0.0), wheel: 0.0, home: (Vec3::new(0.0, 0.0, 6.0), 0.0, -0.1), spawn: None,
             sun_az: 38.0, sun_el: 48.0, shadows: true, sun_strength: 2.6, ambient: 0.9, exposure: 1.075, cam_light: 0.0, fog: 0.0006,
             view_mode: 0, normal_strength: 1.0, show_helpers: false, show_glass: true, indoor: 0.75, detail_cull: 0.0015, time: 0.0, fps: 0.0,
         })
@@ -144,22 +146,28 @@ impl Viewer {
         self.v3d.scene = Some(r.scene);
         self.missing_textures = r.missing_textures;
         self.home = overview_pose(b);
-        self.reset_view();
+        self.spawn = self.v3d.scene.as_ref().and_then(|s| s.find_spawn(Vec3::from(r.manifest.spawn)));
         let mut v = serde_json::to_value(&r.manifest).map_err(js_err)?;
         v["missing_textures"] = serde_json::json!(r.missing_textures);
         self.manifest = Some(r.manifest);
+        // start on foot in front of the building; "Overview" still shows the whole map
+        self.go_spawn();
         Ok(v.to_string())
     }
 
-    pub fn unload(&mut self) { self.v3d.scene = None; self.manifest = None; self.loader = None; }
+    pub fn unload(&mut self) { self.v3d.scene = None; self.manifest = None; self.loader = None; self.spawn = None; }
 
     // ---------- input ----------
 
     pub fn reset_view(&mut self) { (self.pos, self.yaw, self.pitch) = self.home; }
 
-    /// jump to the map's spawn point (from map.json)
+    /// jump to the standing point in front of the building; map.json's own spawn only when none was found
     pub fn go_spawn(&mut self) {
-        if let Some(m) = &self.manifest {
+        if let Some((p, yaw)) = self.spawn {
+            self.pos = p;
+            self.yaw = yaw;
+            self.pitch = -0.05;
+        } else if let Some(m) = &self.manifest {
             self.pos = Vec3::from(m.spawn) + Vec3::Z * 1.7;
             self.yaw = m.spawn_yaw;
             self.pitch = 0.0;

@@ -34,5 +34,6 @@ German: [ANLEITUNG-STRATO.md](ANLEITUNG-STRATO.md).
 - `src/viewer.rs`: wasm API (`Viewer`): loading, noclip camera, settings, object info
 - `src/package.rs`: `.r6p` / `map.json` format (same as the desktop `package.rs`)
 - `maps-list.ts`, `licenses.ts`: generators for `web/maps.json` and `web/lizenzen.html`
+- `plan.ts`: draws the floor plans for the page header (`web/plans/`, `web/plans.js`) by cutting real maps at one height; the page shows a random one
 - `serve.ts`: local preview
 - `web/`: the website

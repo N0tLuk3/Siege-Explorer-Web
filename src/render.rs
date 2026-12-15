@@ -75,6 +75,101 @@ pub struct GpuScene {
 }
 
 impl GpuScene {
+    /// A standing point in front of the playable building, facing it. The building is where the most
+    /// small objects (walls, props, furniture) stand; from its core the search walks toward `hint`
+    /// (the package's spawn, which lies far out and high up) until the objects thin out, then puts the
+    /// eye 1.7 m above the ground there. None when the scene has no small objects.
+    pub fn find_spawn(&self, hint: Vec3) -> Option<(Vec3, f32)> {
+        const CELL: f32 = 4.0;
+        let (mn, mx) = self.bounds;
+        let (nx, ny) = (((mx.x - mn.x) / CELL).ceil().max(1.0) as usize, ((mx.y - mn.y) / CELL).ceil().max(1.0) as usize);
+        let mut grid = vec![0f32; nx * ny];
+        // local box of every surface once
+        let boxes: Vec<Vec<(Vec3, Vec3)>> = self.cpu.iter().map(|m| m.iter().map(|(p, _)| {
+            p.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), v| (a.min(*v), b.max(*v)))
+        }).collect()).collect();
+        for it in &self.items {
+            if it.kind == Kind::Helper || it.kind == Kind::Blend { continue; }
+            let Some(&(lo, hi)) = boxes.get(it.mesh as usize).and_then(|m| m.get(it.surf as usize)) else { continue };
+            if lo.x > hi.x { continue; }
+            for k in it.inst_first..it.inst_first + it.inst_count {
+                let x = &self.cpu_inst[k as usize];
+                let tp = |v: Vec3| Vec3::new(x.r0[0] * v.x + x.r0[1] * v.y + x.r0[2] * v.z + x.r0[3], x.r1[0] * v.x + x.r1[1] * v.y + x.r1[2] * v.z + x.r1[3], x.r2[0] * v.x + x.r2[1] * v.y + x.r2[2] * v.z + x.r2[3]);
+                let (a, b) = (tp(lo), tp(hi));
+                let size = (a - b).abs();
+                // terrain, sky and big shells would only blur the picture
+                if size.x > 30.0 || size.y > 30.0 || size.x.max(size.y).max(size.z) < 0.05 { continue; }
+                let c = (a + b) * 0.5;
+                let (i, j) = (((c.x - mn.x) / CELL) as isize, ((c.y - mn.y) / CELL) as isize);
+                if i < 0 || j < 0 || i as usize >= nx || j as usize >= ny { continue; }
+                grid[j as usize * nx + i as usize] += 1.0;
+            }
+        }
+        // density around a point: sum over a square of (2r+1)² cells
+        let dens = |p: glam::Vec2, r: isize| -> f32 {
+            let (ci, cj) = (((p.x - mn.x) / CELL) as isize, ((p.y - mn.y) / CELL) as isize);
+            let mut s = 0.0;
+            for j in cj - r..=cj + r { for i in ci - r..=ci + r {
+                if i >= 0 && j >= 0 && (i as usize) < nx && (j as usize) < ny { s += grid[j as usize * nx + i as usize]; }
+            } }
+            s
+        };
+        let cell_mid = |i: usize, j: usize| glam::Vec2::new(mn.x + (i as f32 + 0.5) * CELL, mn.y + (j as f32 + 0.5) * CELL);
+        let mut core = None;
+        let mut best = 0.0;
+        for j in 0..ny { for i in 0..nx {
+            let d = dens(cell_mid(i, j), 3);
+            if d > best { best = d; core = Some(cell_mid(i, j)); }
+        } }
+        let core = core?;
+        let peak = dens(core, 1);
+        // walk out toward the hint until two steps in a row are nearly empty
+        let mut dir = hint.truncate() - core;
+        if dir.length() < 1.0 { dir = glam::Vec2::new(0.0, -1.0); }
+        let dir = dir.normalize();
+        let mut p = core;
+        let mut quiet = 0;
+        for _ in 0..60 {
+            p += dir * 2.0;
+            if dens(p, 1) < peak * 0.12 { quiet += 1; if quiet >= 2 { break; } } else { quiet = 0; }
+        }
+        // candidates past that edge, a little to the sides too: the pick stands on open ground
+        // (not on a car or a roof) and sees the building, not a fence one metre ahead
+        let top = mx.z + 20.0;
+        let down = Vec3::new(0.0, 0.0, -1.0);
+        let side = glam::Vec2::new(-dir.y, dir.x);
+        let mut cands: Vec<(glam::Vec2, f32, f32)> = Vec::new(); // point, ground, cost
+        for (n, d) in [2.0f32, 5.0, 8.0, 11.0, 14.0, 18.0, 22.0].into_iter().enumerate() {
+            for l in [0.0f32, -5.0, 5.0, -10.0, 10.0] {
+                let q = p + dir * d + side * l;
+                let Some(h) = self.pick(Vec3::new(q.x, q.y, top), down, false) else { continue };
+                // something under the first hit within 2.5 m: standing on an object
+                let under = self.pick(h.point - Vec3::Z * 0.05, down, false).map_or(false, |u| u.dist < 2.5);
+                if under { continue; }
+                cands.push((q, h.point.z, n as f32 + l.abs() * 0.15));
+            }
+        }
+        if cands.is_empty() {
+            let look = core - p;
+            let g = self.pick(Vec3::new(p.x, p.y, top), down, false).map_or(mn.z + 15.0, |h| h.point.z);
+            return Some((Vec3::new(p.x, p.y, g + 1.7), look.y.atan2(look.x)));
+        }
+        // the ground level of the area: low quarter of the candidates (roofs and decks sit higher)
+        let mut zs: Vec<f32> = cands.iter().map(|c| c.1).collect();
+        zs.sort_by(|a, b| a.total_cmp(b));
+        let ground = zs[zs.len() / 4];
+        let mut best: Option<(f32, Vec3, f32)> = None;
+        for (q, z, cost) in cands {
+            if z > ground + 1.0 { continue; }
+            let eye = Vec3::new(q.x, q.y, z + 1.7);
+            let to = core - q;
+            let view = self.pick(eye, Vec3::new(to.x, to.y, 0.0).normalize_or_zero(), false).map_or(to.length(), |h| h.dist);
+            let score = cost + if view < 6.0 { 20.0 } else { 0.0 };
+            if best.as_ref().map_or(true, |b| score < b.0) { best = Some((score, eye, to.y.atan2(to.x))); }
+        }
+        best.map(|(_, e, y)| (e, y))
+    }
+
     /// nearest surface along a ray (all visible kinds; helpers only when shown)
     pub fn pick(&self, o: Vec3, d: Vec3, helpers: bool) -> Option<Hit> {
         let mut best: Option<Hit> = None;
