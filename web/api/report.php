@@ -26,7 +26,8 @@ function clean($s, int $max): string
 $bug = ($f['kind'] ?? '') !== 'feature';
 $title = str_replace("\n", ' ', clean($f['title'] ?? '', 120));
 $desc = clean($f['desc'] ?? '', 5000);
-if (strlen($title) < 3 || strlen($desc) < 5) send_json(['error' => 'missing'], 400);
+// at least 3 characters each (characters, not bytes); the form checks the same
+if (!preg_match('/^.{3}/us', $title) || !preg_match('/^.{3}/us', $desc)) send_json(['error' => 'missing'], 400);
 
 // counter per connection: only a keyed hash of the IP is stored, for an hour
 $free = false;
@@ -53,6 +54,7 @@ $parts[] = '_Sent anonymously through the report form on the website._';
 $issue = json_decode($body, true);
 if ($status !== 201 || !isset($issue['html_url'])) {
     error_log("siege-explorer: GitHub answered $status: " . substr($body, 0, 300));
-    send_json(['error' => 'github'], 502);
+    // the number says what is wrong: 401 token invalid, 403/404 no access, 410 issues switched off, 0 not reachable
+    send_json(['error' => 'github', 'status' => $status], 502);
 }
 send_json(['ok' => true, 'url' => $issue['html_url'], 'number' => $issue['number']]);
