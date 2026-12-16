@@ -1,0 +1,24 @@
+# Siege Explorer
+
+> Unofficial, non-commercial fan site for flying through Rainbow Six Siege maps in 3D with a noclip camera, in the browser. Not affiliated with or endorsed by Ubisoft. Maps are rendered locally on the visitor's graphics card with WebGPU (a Rust/WebAssembly viewer). The site is in English and German and is a beta.
+
+- Map files are loaded from a public GitHub repository when a map is opened; nothing is installed and no account is needed.
+- Requirements: a browser with WebGPU (current Chrome, Edge, Opera; Firefox with WebGPU) and hardware acceleration turned on.
+- Controls: click into the view to fly; W A S D to move, Space/E up, Q/C down, Shift faster, Alt slower, mouse wheel changes speed, F shows what you are looking at, Esc releases the mouse.
+- Bugs and feature requests can be sent through the form on the site, without a GitHub account; they become GitHub issues.
+
+## Pages
+
+- [Home and map library](https://r6siege.net/): all maps by season, controls, requirements
+- [Legal notice (Impressum)](https://r6siege.net/impressum.html)
+- [Privacy policy](https://r6siege.net/datenschutz.html)
+- [Licences](https://r6siege.net/lizenzen.html): third-party software and fonts
+
+## Source
+
+- [Website code](https://github.com/N0tLuk3/Siege-Explorer-Web): issues and feature requests
+- [Map repository](https://github.com/N0tLuk3/Siege-Maps)
+
+## Contact
+
+- mail@r6siege.net (rights holders: please write before taking legal action)

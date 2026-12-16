@@ -229,7 +229,8 @@ let rightDown = false;
 let rightMoved = 0;
 
 function sizeCanvas() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  // "Render resolution" below 100 % draws fewer pixels (weaker graphics cards); the page scales the picture up
+  const dpr = Math.min(window.devicePixelRatio || 1, 2) * Math.min(Math.max(+values.res || 1, 0.25), 1);
   const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
   if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
   if (viewer) viewer.resize(w, h);
@@ -291,11 +292,17 @@ async function openMap(m) {
     // scene part first (it lists the textures), then geometry, then textures
     const rank = (f) => (f.startsWith("scene") ? 0 : f.startsWith("geo") ? 1 : 2);
     const parts = [...(m.man.parts || [])].sort((a, b) => rank(a.file) - rank(b.file) || a.file.localeCompare(b.file));
+    for (const p of parts) if (!m.files.get(p.file)) throw new Error(t("err.part", { f: p.file }));
+    // downloads run up to AHEAD parts in front of the one being unpacked, so the network and the
+    // unpacking overlap (one part at a time was idle on one side most of the time)
+    const AHEAD = 3;
+    const pending = [];
+    const fetchPart = (i) => { if (i < parts.length && !pending[i]) { pending[i] = m.files.get(parts[i].file).arrayBuffer(); pending[i].catch(() => {}); } };
     for (let i = 0; i < parts.length; i++) {
-      const f = m.files.get(parts[i].file);
-      if (!f) throw new Error(t("err.part", { f: parts[i].file }));
+      for (let k = i; k <= i + AHEAD; k++) fetchPart(k);
       setLoad(i / (parts.length + 1), t("load.read", { f: parts[i].file, i: i + 1, n: parts.length }));
-      const bytes = new Uint8Array(await f.arrayBuffer());
+      const bytes = new Uint8Array(await pending[i]);
+      pending[i] = null;
       if (id !== loadId) return; // another map was opened, or this one closed
       v.add_part(bytes);
       await new Promise((r) => setTimeout(r, 0)); // let the progress bar paint
@@ -448,6 +455,7 @@ const SETTINGS = [
   { k: "fog", min: 0, max: 0.02, step: 0.0002, v: 0.0006 },
   { k: "normals", min: 0, max: 2, step: 0.05, v: 1 },
   { k: "detail", min: 0, max: 0.01, step: 0.0005, v: 0.0015 },
+  { k: "res", min: 0.5, max: 1, step: 0.05, v: 1 },
   { k: "fov", min: 40, max: 110, step: 1, v: 87 },
   { k: "mouse", min: 0.2, max: 4, step: 0.05, v: 1 },
   { k: "glass", check: true, v: 1 },
@@ -459,7 +467,7 @@ const values = Object.fromEntries(SETTINGS.map((s) => [s.k, s.v]));
 try { Object.assign(values, JSON.parse(localStorage.getItem("view") || "{}")); } catch { /* storage blocked */ }
 
 function saveSettings() { try { localStorage.setItem("view", JSON.stringify(values)); } catch { /* storage blocked */ } }
-function applySettings() { if (viewer) for (const [k, v] of Object.entries(values)) viewer.set_option(k, +v); }
+function applySettings() { if (viewer) for (const [k, v] of Object.entries(values)) viewer.set_option(k, +v); sizeCanvas(); }
 
 function buildSettings() {
   const list = $("#set-list");
@@ -478,7 +486,7 @@ function buildSettings() {
     } else {
       row.innerHTML = `${name}<input type="range" min="${s.min}" max="${s.max}" step="${s.step}" value="${values[s.k]}"><output>${fmt(values[s.k], s.step)}</output>`;
       const out = row.querySelector("output");
-      row.querySelector("input").addEventListener("input", (e) => { values[s.k] = +e.target.value; out.textContent = fmt(values[s.k], s.step); viewer?.set_option(s.k, values[s.k]); saveSettings(); });
+      row.querySelector("input").addEventListener("input", (e) => { values[s.k] = +e.target.value; out.textContent = fmt(values[s.k], s.step); viewer?.set_option(s.k, values[s.k]); if (s.k === "res") sizeCanvas(); saveSettings(); });
     }
     list.appendChild(row);
   }

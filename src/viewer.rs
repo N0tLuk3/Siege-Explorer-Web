@@ -43,6 +43,8 @@ pub struct Viewer {
     home: (Vec3, f32, f32),
     /// standing point in front of the building (computed when loading)
     spawn: Option<(Vec3, f32)>,
+    /// view of the main building from above, used when no standing point was found
+    building: Option<(Vec3, f32, f32)>,
     // look
     sun_az: f32,
     sun_el: f32,
@@ -104,7 +106,7 @@ impl Viewer {
         Ok(Viewer {
             device, queue, surface, config, v3d, loader: None, manifest: None, missing_textures: 0, bc,
             pos: Vec3::new(0.0, 0.0, 6.0), yaw: 0.0, pitch: -0.1, speed: BASE_SPEED, flying: false, fov: 87.0, mouse_scale: 1.0, invert: false,
-            keys: HashSet::new(), look: (0.0, 0.0), wheel: 0.0, home: (Vec3::new(0.0, 0.0, 6.0), 0.0, -0.1), spawn: None,
+            keys: HashSet::new(), look: (0.0, 0.0), wheel: 0.0, home: (Vec3::new(0.0, 0.0, 6.0), 0.0, -0.1), spawn: None, building: None,
             sun_az: 38.0, sun_el: 48.0, shadows: true, sun_strength: 2.6, ambient: 0.9, exposure: 1.075, cam_light: 0.0, fog: 0.0006,
             view_mode: 0, normal_strength: 1.0, show_helpers: false, show_glass: true, indoor: 0.75, detail_cull: 0.0015, time: 0.0, fps: 0.0,
         })
@@ -146,7 +148,9 @@ impl Viewer {
         self.v3d.scene = Some(r.scene);
         self.missing_textures = r.missing_textures;
         self.home = overview_pose(b);
+        let building = self.v3d.scene.as_ref().and_then(|s| s.home);
         self.spawn = self.v3d.scene.as_ref().and_then(|s| s.find_spawn(Vec3::from(r.manifest.spawn)));
+        self.building = building;
         let mut v = serde_json::to_value(&r.manifest).map_err(js_err)?;
         v["missing_textures"] = serde_json::json!(r.missing_textures);
         self.manifest = Some(r.manifest);
@@ -155,18 +159,21 @@ impl Viewer {
         Ok(v.to_string())
     }
 
-    pub fn unload(&mut self) { self.v3d.scene = None; self.manifest = None; self.loader = None; self.spawn = None; }
+    pub fn unload(&mut self) { self.v3d.scene = None; self.manifest = None; self.loader = None; self.spawn = None; self.building = None; }
 
     // ---------- input ----------
 
     pub fn reset_view(&mut self) { (self.pos, self.yaw, self.pitch) = self.home; }
 
-    /// jump to the standing point in front of the building; map.json's own spawn only when none was found
+    /// jump to the standing point in front of the building; else the view of the building from above;
+    /// map.json's own spawn (far out) only when neither was found
     pub fn go_spawn(&mut self) {
         if let Some((p, yaw)) = self.spawn {
             self.pos = p;
             self.yaw = yaw;
             self.pitch = -0.05;
+        } else if let Some(h) = self.building {
+            (self.pos, self.yaw, self.pitch) = h;
         } else if let Some(m) = &self.manifest {
             self.pos = Vec3::from(m.spawn) + Vec3::Z * 1.7;
             self.yaw = m.spawn_yaw;
@@ -296,6 +303,12 @@ impl Viewer {
         self.queue.submit([scene_cmd, enc.finish()]);
         st.present();
         Ok(())
+    }
+
+    /// resolves once the GPU has done all work handed to it so far (for frame time measurements)
+    pub fn gpu_idle(&self) -> js_sys::Promise {
+        let q = self.queue.clone();
+        js_sys::Promise::new(&mut |resolve, _| { q.on_submitted_work_done(move || { let _ = resolve.call0(&JsValue::NULL); }); })
     }
 
     /// position, speed and draw numbers for the HUD (JSON)

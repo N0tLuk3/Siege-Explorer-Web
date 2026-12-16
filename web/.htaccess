@@ -1,11 +1,33 @@
 # WebAssembly must be sent with this type
 AddType application/wasm .wasm
-# never serve hidden files (.env, .git)
+# own page for addresses that do not exist (absolute path: works in every folder)
+ErrorDocument 404 /404.html
 <IfModule mod_rewrite.c>
 RewriteEngine On
+# never serve hidden files (.env, .git)
 RewriteRule "(^|/)\.(?!well-known)" - [F]
+# one address for the site: www.r6siege.net -> r6siege.net (search engines then see no duplicates)
+RewriteCond %{HTTP_HOST} ^www\.(.+)$ [NC]
+RewriteRule ^ https://%1%{REQUEST_URI} [R=301,L]
+# /index.html -> / (only when asked for directly, not for the internal directory index)
+RewriteCond %{THE_REQUEST} \s/+(.*/)?index\.html[\s?] [NC]
+RewriteRule ^(.*/)?index\.html$ https://%{HTTP_HOST}/$1 [R=301,L]
 </IfModule>
 # let browsers check for new versions after an upload
 <IfModule mod_headers.c>
 Header set Cache-Control "no-cache"
+# security headers
+# https only, for a year (also www.)
+Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains"
+# browsers must not guess file types
+Header always set X-Content-Type-Options "nosniff"
+# other sites get only the domain as referrer, not the full address
+Header always set Referrer-Policy "strict-origin-when-cross-origin"
+# no embedding of the site in frames on other sites (clickjacking)
+Header always set X-Frame-Options "DENY"
+# the site needs no camera, microphone, location or payments
+Header always set Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()"
+# what the page may load: own files, maps from GitHub (raw.githubusercontent.com), WebAssembly.
+# 'unsafe-inline' for styles: a few style="" attributes (tag colours in the report form)
+Header always set Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://raw.githubusercontent.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 </IfModule>

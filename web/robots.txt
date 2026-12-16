@@ -1,0 +1,5 @@
+# Siege Explorer: all pages may be crawled; the server endpoints are not pages
+User-agent: *
+Disallow: /api/
+
+Sitemap: https://r6siege.net/sitemap.xml

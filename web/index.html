@@ -5,6 +5,51 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Siege Explorer</title>
 <meta name="description" content="Unofficial, fan-made 3D map explorer. Fly through maps with noclip, rendered on your own GPU. Not affiliated with Ubisoft.">
+<link rel="canonical" href="https://r6siege.net/">
+<!-- link previews (Discord, WhatsApp, X, ...) -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Siege Explorer">
+<meta property="og:title" content="Siege Explorer: Rainbow Six Siege maps in 3D">
+<meta property="og:description" content="Unofficial, fan-made 3D map explorer. Fly through maps with noclip, rendered on your own GPU. Not affiliated with Ubisoft.">
+<meta property="og:url" content="https://r6siege.net/">
+<meta property="og:image" content="https://r6siege.net/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Siege Explorer logo next to a floor plan">
+<meta property="og:locale" content="en_US">
+<meta property="og:locale:alternate" content="de_DE">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#8a2419">
+<!-- structured data for search engines: what the site is (no personal data; that stays in the Impressum) -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebSite",
+      "@id": "https://r6siege.net/#website",
+      "name": "Siege Explorer",
+      "url": "https://r6siege.net/",
+      "inLanguage": ["en", "de"]
+    },
+    {
+      "@type": "WebApplication",
+      "name": "Siege Explorer",
+      "url": "https://r6siege.net/",
+      "description": "Unofficial, fan-made 3D map explorer. Fly through maps with noclip, rendered on your own GPU. Not affiliated with Ubisoft.",
+      "applicationCategory": "EntertainmentApplication",
+      "operatingSystem": "Any",
+      "browserRequirements": "Requires WebGPU and hardware acceleration",
+      "isAccessibleForFree": true,
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
+      "inLanguage": ["en", "de"],
+      "isPartOf": { "@id": "https://r6siege.net/#website" },
+      "sameAs": ["https://github.com/N0tLuk3/Siege-Explorer-Web"],
+      "email": "mail@r6siege.net"
+    }
+  ]
+}
+</script>
 <link rel="icon" href="favicon.ico" sizes="32x32">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -20,6 +65,7 @@
       <a href="#maps" data-i18n="nav.maps">Maps</a>
       <a href="#controls" data-i18n="nav.keys">Controls</a>
       <a href="#help" data-i18n="nav.help">Requirements</a>
+      <a href="https://github.com/N0tLuk3/Siege-Explorer-Web/issues" target="_blank" rel="noopener" data-i18n="nav.issues">Issues ↗</a>
       <!-- "Your own maps" is hidden for now (needed later): remove hidden here and on #own to bring it back -->
       <a href="#own" data-i18n="nav.own" hidden>Your own maps</a>
     </nav>
@@ -190,12 +236,20 @@
       <textarea name="desc" required rows="5" data-i18n-ph="rep.ph.desc"></textarea></label>
     <label class="rep-field rep-bug"><span data-i18n="rep.f.steps">Steps to reproduce</span>
       <textarea name="steps" rows="3" data-i18n-ph="rep.ph.steps"></textarea></label>
+    <!-- extra GitHub labels; bug/enhancement come from the kind above. api/report.php accepts only these -->
+    <fieldset class="rep-tags">
+      <legend data-i18n="rep.f.tags">Tags (optional)</legend>
+      <label><input type="checkbox" name="tags" value="visual"><i style="--c:#e0508b"></i><span data-i18n="tag.visual">Visual</span></label>
+      <label><input type="checkbox" name="tags" value="accessibility"><i style="--c:#f143ab"></i><span data-i18n="tag.accessibility">Accessibility</span></label>
+      <label><input type="checkbox" name="tags" value="documentation"><i style="--c:#0075ca"></i><span data-i18n="tag.documentation">Documentation</span></label>
+      <label><input type="checkbox" name="tags" value="question"><i style="--c:#d876e3"></i><span data-i18n="tag.question">Question</span></label>
+    </fieldset>
     <label class="rep-check rep-bug"><input type="checkbox" name="sys" checked><span data-i18n="rep.f.sys">Add browser and GPU info</span></label>
     <pre id="rep-sys" class="rep-sys rep-bug"></pre>
     <!-- honeypot: invisible to people, bots tend to fill it -->
     <label class="rep-hp" aria-hidden="true">Website <input name="website" tabindex="-1" autocomplete="off"></label>
     <p class="rep-note" id="rep-note"></p>
-    <p class="rep-note"><a href="datenschutz.html" target="_blank" data-i18n="rep.privacy">Privacy notice</a></p>
+    <p class="rep-note rep-links"><a id="rep-issues" href="https://github.com/N0tLuk3/Siege-Explorer-Web/issues" target="_blank" rel="noopener" data-i18n="rep.issues">See existing issues</a><a href="datenschutz.html" target="_blank" data-i18n="rep.privacy">Privacy notice</a></p>
     <div class="rep-actions">
       <button type="button" class="btn" id="report-cancel"><span data-i18n="rep.cancel">Cancel</span></button>
       <button type="submit" class="btn primary"><span id="rep-submit" data-i18n="rep.submit.gh">Continue on GitHub</span></button>

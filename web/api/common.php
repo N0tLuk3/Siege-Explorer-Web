@@ -14,6 +14,8 @@ function config(): array
         'issues_repo' => 'N0tLuk3/Siege-Explorer-Web',
         'reports_per_hour' => 5,
         'maps_refresh_minutes' => 30,
+        // labels visitors may add to a report (they must exist in the issues repo)
+        'report_labels' => ['visual', 'accessibility', 'documentation', 'question'],
         'github_api' => 'https://api.github.com',
         'github_raw' => 'https://raw.githubusercontent.com',
     ];

@@ -220,28 +220,28 @@ fn shadow(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
     if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0 || p.z <= 0.0 || p.z >= 1.0) { return 1.0; }
     let ts = g.opts.w;
     var sum = 0.0;
-    // 4×4 filtered taps (soft edges)
-    for (var y = -1.5; y <= 1.5; y = y + 1.0) {
-        for (var x = -1.5; x <= 1.5; x = x + 1.0) {
+    // 3×3 filtered taps (each one already blends 2×2 texels): soft edges over ±2 texels
+    for (var y = -1.0; y <= 1.0; y = y + 1.0) {
+        for (var x = -1.0; x <= 1.0; x = x + 1.0) {
             sum = sum + textureSampleCompareLevel(shadow_map, shadow_smp, uv + vec2<f32>(x, y) * ts, p.z - 0.0006);
         }
     }
-    return sum / 16.0;
+    return sum / 9.0;
 }
 
-// 1 = open sky above, 0 = under a roof (top-down height map, soft 5×5 taps ≈ ±0.35 m)
+// 1 = open sky above, 0 = under a roof (top-down height map, soft 3×3 filtered taps ≈ ±0.35 m)
 fn sky_open(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
     let p = g.cover_mat * vec4<f32>(wpos + n * 0.08 + vec3<f32>(0.0, 0.0, 0.25), 1.0);
     let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) { return 1.0; }
     let ts = 1.0 / 2048.0;
     var sum = 0.0;
-    for (var y = -2.0; y <= 2.0; y = y + 1.0) {
-        for (var x = -2.0; x <= 2.0; x = x + 1.0) {
-            sum = sum + textureSampleCompareLevel(cover_map, shadow_smp, uv + vec2<f32>(x, y) * ts * 2.0, p.z);
+    for (var y = -1.0; y <= 1.0; y = y + 1.0) {
+        for (var x = -1.0; x <= 1.0; x = x + 1.0) {
+            sum = sum + textureSampleCompareLevel(cover_map, shadow_smp, uv + vec2<f32>(x, y) * ts * 3.0, p.z);
         }
     }
-    return sum / 25.0;
+    return sum / 9.0;
 }
 
 fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> vec3<f32> {

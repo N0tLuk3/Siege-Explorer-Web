@@ -15,7 +15,8 @@ let context = () => ({});
 export async function setupReport(opts) {
   t = opts.t;
   context = opts.context;
-  repo = $("#foot-repo").href;
+  repo = $("#foot-repo").href.replace(/\.git$|\/$/, "");
+  if (isGitHub()) $("#rep-issues").href = `${repo}/issues`;
   try {
     const r = await fetch("api/report.php");
     if (r.ok) bot = !!(await r.json()).enabled;
@@ -88,6 +89,7 @@ function fields(form) {
     desc: form.desc.value.trim(),
     steps: bug ? form.steps.value.trim() : "",
     sys: bug && form.sys.checked ? systemInfo() : "",
+    tags: [...form.querySelectorAll('input[name="tags"]:checked')].map((x) => x.value),
     website: form.website.value, // honeypot, stays empty for people
     elapsed: Date.now() - openedAt,
   };
@@ -140,7 +142,7 @@ function openExternal(form) {
   if (isGitHub()) {
     // GitHub refuses very long URLs: keep the prefilled text reasonable
     if (body.length > 6000) body = body.slice(0, 6000) + "\n\n…";
-    const q = new URLSearchParams({ title, body, labels: bug ? "bug" : "enhancement" });
+    const q = new URLSearchParams({ title, body, labels: [bug ? "bug" : "enhancement", ...f.tags].join(",") });
     window.open(`${repo}/issues/new?${q}`, "_blank", "noopener");
   } else {
     location.href = `mailto:${MAIL}?subject=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;

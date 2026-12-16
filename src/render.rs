@@ -67,11 +67,96 @@ pub struct GpuScene {
     mats: Vec<wgpu::BindGroup>,
     pub items: Vec<DrawItem>,
     pub bounds: (Vec3, Vec3),
+    /// camera next to the main building (densest cluster of placed objects), above the roof
+    pub home: Option<(Vec3, f32, f32)>,
     pub gpu_bytes: u64,
     /// positions and triangles of every surface, kept for picking
     cpu: Vec<Vec<(Vec<Vec3>, Vec<u16>)>>,
     cpu_inst: Vec<Inst>,
     pub info: Scene,
+    /// opaque and cut-out surfaces recorded once as render bundles (made at the first frame)
+    chunks: Option<Vec<Chunk>>,
+}
+
+/// The opaque and cut-out surfaces of one 32 m cell and one size class, recorded once as a render
+/// bundle: a frame then hands the browser a few hundred bundles instead of ~20 000 draw calls (each
+/// call crosses from wasm to JavaScript; that was most of the frame time).
+struct Chunk { bundle: wgpu::RenderBundle, min: Vec3, max: Vec3, radius: f32, draws: u32, tris: u64 }
+
+const CHUNK_CELL: f32 = 32.0;
+
+/// size classes of a chunk, by item radius: the detail slider can then leave out whole bundles of
+/// small things far away
+fn size_class(r: f32) -> u8 { if r < 0.25 { 0 } else if r < 1.0 { 1 } else if r < 4.0 { 2 } else if r < 16.0 { 3 } else { 4 } }
+
+fn build_chunks(device: &wgpu::Device, sc: &GpuScene, globals_bg: &wgpu::BindGroup, p_opaque: &wgpu::RenderPipeline, p_cutout: &wgpu::RenderPipeline) -> Vec<Chunk> {
+    let mut groups: std::collections::BTreeMap<(i32, i32, u8), Vec<usize>> = Default::default();
+    for (i, it) in sc.items.iter().enumerate() {
+        if it.kind != Kind::Opaque && it.kind != Kind::Cutout { continue; }
+        let c = (it.min + it.max) * 0.5;
+        let r = (it.max - it.min).length() * 0.5;
+        groups.entry(((c.x / CHUNK_CELL).floor() as i32, (c.y / CHUNK_CELL).floor() as i32, size_class(r))).or_default().push(i);
+    }
+    let desc = wgpu::RenderBundleEncoderDescriptor {
+        label: Some("chunk"), color_formats: &[Some(HDR)],
+        depth_stencil: Some(wgpu::RenderBundleDepthStencil { format: DEPTH, depth_read_only: false, stencil_read_only: true }),
+        sample_count: MSAA, multiview: None,
+    };
+    groups.into_values().map(|list| {
+        let mut enc = device.create_render_bundle_encoder(&desc);
+        enc.set_bind_group(0, globals_bg, &[]);
+        enc.set_vertex_buffer(1, sc.inst.slice(..));
+        let (mut min, mut max, mut radius, mut tris) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN), 0f32, 0u64);
+        let (mut cur_arena, mut cur_mat, mut cur_kind) = (u32::MAX, u32::MAX, None);
+        // the items are sorted by kind, material and arena: few state changes inside a bundle
+        for &i in &list {
+            let it = &sc.items[i];
+            min = min.min(it.min);
+            max = max.max(it.max);
+            radius = radius.max((it.max - it.min).length() * 0.5);
+            if cur_kind != Some(it.kind) { enc.set_pipeline(if it.kind == Kind::Cutout { p_cutout } else { p_opaque }); cur_kind = Some(it.kind); }
+            if it.arena != cur_arena {
+                cur_arena = it.arena;
+                let (vb, ib) = &sc.arenas[it.arena as usize];
+                enc.set_vertex_buffer(0, vb.slice(..));
+                enc.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
+            }
+            if it.mat != cur_mat { enc.set_bind_group(1, &sc.mats[it.mat as usize], &[]); cur_mat = it.mat; }
+            enc.draw_indexed(it.first_index..it.first_index + it.index_count, it.base_vertex, it.inst_first..it.inst_first + it.inst_count);
+            tris += it.index_count as u64 / 3 * it.inst_count as u64;
+        }
+        Chunk { bundle: enc.finish(&wgpu::RenderBundleDescriptor { label: Some("chunk") }), min, max, radius, draws: list.len() as u32, tris }
+    }).collect()
+}
+
+/// start camera close to the main building: the 40 m window holding the most placed objects is
+/// taken as the building; the camera stands south of it, a little above the roof, looking at it
+fn building_pose(pts: &[Vec3]) -> Option<(Vec3, f32, f32)> {
+    if pts.len() < 50 { return None; }
+    const CELL: f32 = 8.0;
+    let mut grid: std::collections::HashMap<(i32, i32), u32> = Default::default();
+    for p in pts { *grid.entry(((p.x / CELL).floor() as i32, (p.y / CELL).floor() as i32)).or_default() += 1; }
+    let mut best = (0u32, (0, 0));
+    for &(cx, cy) in grid.keys() {
+        let mut n = 0;
+        for dx in -2..=2 { for dy in -2..=2 { n += grid.get(&(cx + dx, cy + dy)).copied().unwrap_or(0); } }
+        if n > best.0 { best = (n, (cx, cy)); }
+    }
+    let c0 = Vec3::new((best.1 .0 as f32 + 0.5) * CELL, (best.1 .1 as f32 + 0.5) * CELL, 0.0);
+    let pct = |v: &mut Vec<f32>, q: f32| { v.sort_by(|a, b| a.partial_cmp(b).unwrap()); v[((v.len() - 1) as f32 * q) as usize] };
+    let near: Vec<&Vec3> = pts.iter().filter(|p| (p.truncate() - c0.truncate()).length() < 30.0).collect();
+    if near.len() < 10 { return None; }
+    let cx = pct(&mut near.iter().map(|p| p.x).collect(), 0.5);
+    let cy = pct(&mut near.iter().map(|p| p.y).collect(), 0.5);
+    let ground = pct(&mut near.iter().map(|p| p.z).collect(), 0.15);
+    let top = pct(&mut near.iter().map(|p| p.z).collect(), 0.95).max(ground + 3.0);
+    let c = glam::Vec2::new(cx, cy);
+    let mut dist: Vec<f32> = pts.iter().map(|p| (p.truncate() - c).length()).filter(|d| *d < 45.0).collect();
+    let r = pct(&mut dist, 0.85);
+    let pos = Vec3::new(cx, cy - (r + 12.0).clamp(18.0, 55.0), top + ((top - ground) * 0.3 + 4.0).clamp(4.0, 15.0));
+    let target = Vec3::new(cx, cy, ground + (top - ground) * 0.4);
+    let d = target - pos;
+    Some((pos, d.y.atan2(d.x), (d.z / d.truncate().length().max(1e-3)).atan()))
 }
 
 impl GpuScene {
@@ -569,6 +654,9 @@ impl Viewer3D {
         }
         if self.scene.is_none() { self.shadow_key = None; self.cover_done = false; }
 
+        if let Some(sc) = self.scene.as_mut() {
+            if sc.chunks.is_none() { sc.chunks = Some(build_chunks(device, sc, &self.globals_bg, &self.p_opaque, &self.p_cutout)); }
+        }
         let t = self.targets.as_ref().unwrap();
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -598,38 +686,31 @@ impl Viewer3D {
                     }
                     true
                 };
+                // opaque and cut-out: the visible chunks, near ones first (the depth test then skips
+                // hidden pixels before they are shaded)
+                let chunks = sc.chunks.as_deref().unwrap_or(&[]);
+                let mut vis: Vec<(f32, usize)> = vec![];
+                for (ci, c) in chunks.iter().enumerate() {
+                    if !aabb_in(&planes, c.min, c.max) { continue; }
+                    let d = (f.eye.clamp(c.min, c.max) - f.eye).length();
+                    if f.detail_cull > 0.0 && d > 1.0 && c.radius / d < f.detail_cull { continue; }
+                    vis.push((d, ci));
+                    stats.drawn += c.draws;
+                    stats.tris += c.tris;
+                }
+                vis.sort_by(|a, b| a.0.total_cmp(&b.0));
+                rp.execute_bundles(vis.iter().map(|&(_, ci)| &chunks[ci].bundle));
+                // a bundle leaves the pass without pipeline, bind groups and buffers
+                rp.set_bind_group(0, &self.globals_bg, &[]);
                 rp.set_vertex_buffer(1, sc.inst.slice(..));
                 let mut blend: Vec<(f32, usize)> = vec![];
                 let mut cur_arena = u32::MAX;
-                let mut cur_mat = u32::MAX;
-                let mut cur_kind = None;
                 for (ii, it) in sc.items.iter().enumerate() {
                     match it.kind {
-                        Kind::Blend => {
-                            if f.show_glass && visible(it) { blend.push(((((it.min + it.max) * 0.5) - f.eye).length_squared(), ii)); }
-                            continue;
-                        }
-                        Kind::Helper => {
-                            if f.show_helpers && visible(it) { blend.push((f32::MAX, ii)); }
-                            continue;
-                        }
+                        Kind::Blend => if f.show_glass && visible(it) { blend.push(((((it.min + it.max) * 0.5) - f.eye).length_squared(), ii)); },
+                        Kind::Helper => if f.show_helpers && visible(it) { blend.push((f32::MAX, ii)); },
                         _ => {}
                     }
-                    if !visible(it) { continue; }
-                    if cur_kind != Some(it.kind) {
-                        rp.set_pipeline(if it.kind == Kind::Cutout { &self.p_cutout } else { &self.p_opaque });
-                        cur_kind = Some(it.kind);
-                    }
-                    if it.arena != cur_arena {
-                        cur_arena = it.arena;
-                        let (vb, ib) = &sc.arenas[it.arena as usize];
-                        rp.set_vertex_buffer(0, vb.slice(..));
-                        rp.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint16);
-                    }
-                    if it.mat != cur_mat { rp.set_bind_group(1, &sc.mats[it.mat as usize], &[]); cur_mat = it.mat; }
-                    rp.draw_indexed(it.first_index..it.first_index + it.index_count, it.base_vertex, it.inst_first..it.inst_first + it.inst_count);
-                    stats.drawn += 1;
-                    stats.tris += it.index_count as u64 / 3 * it.inst_count as u64;
                 }
                 // see-through things last, far to near
                 blend.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -898,6 +979,7 @@ impl Loader {
         let mut items: Vec<DrawItem> = vec![];
         let mut bmin = Vec3::splat(f32::MAX);
         let mut bmax = Vec3::splat(f32::MIN);
+        let mut solid = vec![false; xfs.len() / 12];
         for gr in &scene.groups {
             let Some(ms) = mesh_surfs.get(gr.mesh as usize) else { continue };
             let mut cells: std::collections::BTreeMap<(i32, i32, i32), Vec<usize>> = Default::default();
@@ -933,6 +1015,7 @@ impl Loader {
                     }
                     let kind = mats[mi as usize].1;
                     if kind != Kind::Helper { bmin = bmin.min(mn); bmax = bmax.max(mx); }
+                    if kind == Kind::Opaque { for &o in offs { solid[o / 12] = true; } }
                     items.push(DrawItem { arena, first_index, index_count: s.idx.len() as u32, base_vertex, inst_first, inst_count: offs.len() as u32, mat: mi, kind, min: mn, max: mx, mesh: gr.mesh, surf: si as u32, cover: kind == Kind::Opaque && !mats[mi as usize].2 });
                 }
             }
@@ -947,6 +1030,8 @@ impl Loader {
         // the map's own extent for the shadow map: manifest bounds (1 %..99 % of the objects) widened
         let mb = (Vec3::from(man.bounds[0]), Vec3::from(man.bounds[1]));
         let bounds = (mb.0.max(bmin) - Vec3::splat(15.0), mb.1.min(bmax) + Vec3::splat(15.0));
-        Ok(LoadResult { scene: GpuScene { arenas, inst, mats: mats.into_iter().map(|m| m.0).collect(), items, bounds, gpu_bytes, cpu, cpu_inst: insts, info: scene }, manifest: man, missing_textures: missing })
+        let pts: Vec<Vec3> = solid.iter().enumerate().filter(|(_, s)| **s).map(|(i, _)| Vec3::new(xfs[i * 12 + 9], xfs[i * 12 + 10], xfs[i * 12 + 11])).collect();
+        let home = building_pose(&pts);
+        Ok(LoadResult { scene: GpuScene { arenas, inst, mats: mats.into_iter().map(|m| m.0).collect(), items, bounds, home, gpu_bytes, cpu, cpu_inst: insts, info: scene, chunks: None }, manifest: man, missing_textures: missing })
     }
 }

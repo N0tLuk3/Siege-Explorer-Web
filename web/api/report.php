@@ -41,6 +41,12 @@ $stored = update_data('limits', function (array $hits) use (&$free, $c): array {
 if (!$stored) { error_log('siege-explorer: api/data is not writable'); send_json(['error' => 'server'], 500); }
 if (!$free) send_json(['error' => 'rate'], 429);
 
+// extra labels the visitor picked: only those the form offers (config report_labels)
+$labels = [$bug ? 'bug' : 'enhancement'];
+foreach ((array) ($f['tags'] ?? []) as $tag) {
+    if (is_string($tag) && in_array($tag, $c['report_labels'], true) && !in_array($tag, $labels, true)) $labels[] = $tag;
+}
+
 $parts = ['### ' . ($bug ? 'Description' : 'Request') . "\n\n$desc"];
 $steps = clean($f['steps'] ?? '', 3000);
 if ($bug && $steps !== '') $parts[] = "### Steps to reproduce\n\n$steps";
@@ -50,7 +56,7 @@ $parts[] = '_Sent anonymously through the report form on the website._';
 
 [$status, $body] = http("{$c['github_api']}/repos/{$c['issues_repo']}/issues", [
     'Authorization: Bearer ' . token($c), 'Accept: application/vnd.github+json', 'X-GitHub-Api-Version: 2022-11-28', 'Content-Type: application/json',
-], json_encode(['title' => ($bug ? '[Bug] ' : '[Feature] ') . $title, 'body' => implode("\n\n", $parts), 'labels' => [$bug ? 'bug' : 'enhancement']]));
+], json_encode(['title' => ($bug ? '[Bug] ' : '[Feature] ') . $title, 'body' => implode("\n\n", $parts), 'labels' => $labels]));
 $issue = json_decode($body, true);
 if ($status !== 201 || !isset($issue['html_url'])) {
     error_log("siege-explorer: GitHub answered $status: " . substr($body, 0, 300));
