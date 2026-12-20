@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Siege Explorer</title>
-<meta name="description" content="Unofficial, fan-made 3D map explorer. Fly through maps with noclip, rendered on your own GPU. Not affiliated with Ubisoft.">
+<meta name="description" content="Unofficial, fan-made Rainbow Six Siege explorer: fly through maps with noclip and look at every weapon in 3D, rendered on your own device. Not affiliated with Ubisoft.">
 <link rel="canonical" href="https://r6siege.net/">
 <!-- link previews (Discord, WhatsApp, X, ...) -->
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Siege Explorer">
-<meta property="og:title" content="Siege Explorer: Rainbow Six Siege maps in 3D">
-<meta property="og:description" content="Unofficial, fan-made 3D map explorer. Fly through maps with noclip, rendered on your own GPU. Not affiliated with Ubisoft.">
+<meta property="og:title" content="Siege Explorer: Rainbow Six Siege maps and weapons in 3D">
+<meta property="og:description" content="Unofficial, fan-made explorer: fly through maps with noclip and look at every weapon in 3D. Not affiliated with Ubisoft.">
 <meta property="og:url" content="https://r6siege.net/">
 <meta property="og:image" content="https://r6siege.net/og-image.png">
 <meta property="og:image:width" content="1200">
@@ -20,34 +20,14 @@
 <meta property="og:locale:alternate" content="de_DE">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#8a2419">
-<!-- structured data for search engines: what the site is (no personal data; that stays in the Impressum) -->
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
-  "@graph": [
-    {
-      "@type": "WebSite",
-      "@id": "https://r6siege.net/#website",
-      "name": "Siege Explorer",
-      "url": "https://r6siege.net/",
-      "inLanguage": ["en", "de"]
-    },
-    {
-      "@type": "WebApplication",
-      "name": "Siege Explorer",
-      "url": "https://r6siege.net/",
-      "description": "Unofficial, fan-made 3D map explorer. Fly through maps with noclip, rendered on your own GPU. Not affiliated with Ubisoft.",
-      "applicationCategory": "EntertainmentApplication",
-      "operatingSystem": "Any",
-      "browserRequirements": "Requires WebGPU and hardware acceleration",
-      "isAccessibleForFree": true,
-      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "EUR" },
-      "inLanguage": ["en", "de"],
-      "isPartOf": { "@id": "https://r6siege.net/#website" },
-      "sameAs": ["https://github.com/N0tLuk3/Siege-Explorer-Web"],
-      "email": "mail@r6siege.net"
-    }
-  ]
+  "@type": "WebSite",
+  "@id": "https://r6siege.net/#website",
+  "name": "Siege Explorer",
+  "url": "https://r6siege.net/",
+  "inLanguage": ["en", "de"]
 }
 </script>
 <link rel="icon" href="favicon.ico" sizes="32x32">
@@ -60,14 +40,11 @@
 
 <header class="top">
   <div class="wrap">
-    <a class="brand" href="./">Siege Explorer</a>
+    <a class="brand" href="./" aria-current="page">Siege Explorer</a>
     <nav class="nav">
-      <a href="#maps" data-i18n="nav.maps">Maps</a>
-      <a href="#controls" data-i18n="nav.keys">Controls</a>
-      <a href="#help" data-i18n="nav.help">Requirements</a>
+      <a href="maps.html" data-i18n="nav.maps">Maps</a>
+      <a href="weapons.html" data-i18n="nav.weapons">Weapons</a>
       <a href="https://github.com/N0tLuk3/Siege-Explorer-Web/issues" target="_blank" rel="noopener" data-i18n="nav.issues">Issues ↗</a>
-      <!-- "Your own maps" is hidden for now (needed later): remove hidden here and on #own to bring it back -->
-      <a href="#own" data-i18n="nav.own" hidden>Your own maps</a>
     </nav>
     <div class="lang" role="group" aria-label="Language">
       <button data-lang="en" class="on">EN</button><button data-lang="de">DE</button>
@@ -78,9 +55,8 @@
 <div class="intro">
   <div class="wrap">
     <div class="intro-text">
-      <h1 data-i18n="intro.title">Fly through old Siege maps</h1>
-      <p data-i18n="intro.text">Straight in your browser, season by season. Walls don't stop you, and there is nothing to install.</p>
-      <a class="btn light" href="#maps" data-i18n="intro.go">Choose a map</a>
+      <h1 data-i18n="home.title">Siege in 3D, in your browser</h1>
+      <p data-i18n="home.text">Fly through old maps with noclip or turn every weapon in your hand. Nothing to install.</p>
       <p class="intro-fan" data-i18n="fan.short">Beta version. Unofficial fan project, not affiliated with Ubisoft.</p>
     </div>
     <figure class="plan">
@@ -91,106 +67,26 @@
 </div>
 
 <main>
-  <section class="wrap library" id="maps">
-    <div id="gpu-warn" class="warn" role="alert" hidden></div>
-    <div class="lib-head">
-      <h2 data-i18n="nav.maps">Maps</h2>
-      <div class="lib-tools">
-        <input id="search" type="search" data-i18n-ph="lib.search" placeholder="Search" aria-label="Search">
-        <select id="ver-filter" aria-label="Season"></select>
-      </div>
-    </div>
-    <p id="repo-state" class="empty" data-i18n="card.repo.loading">Loading the map list…</p>
-    <div id="map-grid"></div>
-    <div class="lib-end">
-      <button id="show-all" class="btn" hidden></button>
-      <p class="lib-note" data-i18n="lib.note">Opening a map downloads it from GitHub, which sees your IP address when you do.</p>
+  <section class="wrap choose">
+    <h2 data-i18n="home.pick">What do you want to look at?</h2>
+    <div class="choices">
+      <a class="choice" href="maps.html">
+        <!-- basement of House (Y1S0), traced from plans/y1s0-house-b.svg -->
+        <svg class="choice-icon wide" viewBox="0 0 62 46" aria-hidden="true"><path d="M6.7 0L25.7 0L25.7 2.7L56 2.7L62 8.5L62 12L58.3 12L58.3 11.2L53.8 11.2L53.5 11.8L53.8 21.5L58.3 21.5L58.3 20.8L62 20.8L62 40.7L57 40.7L37.7 40.7L37.5 46L12.3 46L12.3 37.3L2 37.2L2 35.3L0 33.3L0 29L2 27.2L2 25.3L4.3 25.3L4.3 17.2L1 17.2L1.2 1L6.5 0.8zM7.7 1L7.3 2.8L8.2 2.8L8.2 3.8L6.5 3.8L6.3 2.5L2.8 2.5L2.8 11.8L2 12L2 15.5L6.5 15.5L6.5 5.2L8.2 5.2L8.2 6.2L7.3 6.3L7.3 8.7L17.8 8.7L18 9.8L7.3 9.8L7.3 16.7L7 17.2L5.2 17.3L5.2 26L13.8 26L13.8 27L3.7 27L3.7 28.3L1.7 30.2L1.7 32.3L3.7 34.2L3.7 35.5L14.7 35.5L14.7 36.8L14 37.5L14 44.3L26 44.3L26 43.3L27.3 43.3L27.3 44.2L28 44.3L32.7 44.3L33 42.2L34 42L34 41L35.8 40.7L35.8 38.2L37.2 38.2L37.2 39L38.7 39L38.8 38.2L42.3 38.3L42.3 39L60.3 39L60.3 23.3L58 23.3L57.2 23.2L57.2 22.2L55.8 22.2L55.8 23.3L48.5 23.2L48.5 22L52.2 22L52.2 10L32 9.8L32 20.8L37.2 20.8L37.3 34.8L37.2 36.5L35.8 36.5L36 27L35.3 27L35.3 25.7L35.8 25.7L35.8 22.2L31.5 22.2L30.7 21.7L30.7 9L53 9L53 8.3L53.8 8.3L53.8 10.2L59.2 10.2L59.3 11.2L61 11.2L60.8 9.2L55.3 3.7L24.8 3.7L25 1zM26 21.2L27.8 21.2L27.8 26L30 25.7L30 26.8L19.7 26.8L19.5 36.7L16.2 36.8L16.2 35.5L18.3 35.5L18.3 27L17.8 27L17.8 26L18.3 26L18.3 25.5L24 25.5L24 26L26 26z" fill="currentColor" fill-rule="evenodd"/></svg>
+        <b data-i18n="home.maps.title">Map Viewer</b>
+        <span data-i18n="home.maps.text">Fly through Siege maps season by season, straight through the walls. Rendered with WebGPU on your graphics card.</span>
+        <em data-i18n="home.maps.go">Open the maps</em>
+      </a>
+      <a class="choice" href="weapons.html">
+        <!-- side view of the R4-C, traced from its preview picture -->
+        <svg class="choice-icon wide" viewBox="0 0 120 45.9" aria-hidden="true"><path d="M111.1 0L112.6 0L112.6 4.7L114.4 5.1L116 6.5L116.4 10.5L120 10.9L120 12.9L116.4 13.4L116 16.5L114.6 17.4L114.2 17L112.2 17L112.2 17.4L108.6 17L108.6 17.4L107.7 17.4L106.8 16.1L105.5 16.1L104.2 17.4L103.7 17L101.7 17L101.7 17.4L98.1 17L98.1 17.4L97.2 17.4L96.4 16.1L95.2 16.1L94.1 17.2L92.1 17.2L91.9 16.7L90.1 17.2L85.9 16.7L84.8 17.2L84.3 16.5L83 16.3L81 18.5L81 22.3L81.6 24.1L80.5 24.3L80.5 25.2L81.9 34.6L84.3 41.7L74.7 45.9L73.2 45.7L71.2 39.7L69.8 33.9L68.9 26.5L64.2 27.4L59.8 26.5L57.5 26.8L52.6 36.6L52.9 38.8L51.7 39.3L50.2 38.6L50.2 37.7L48.2 36.6L46.8 37L43.5 35.5L43.5 34.6L45.5 31L50.4 23.6L50.2 21L48 19.2L48 18.5L47.3 18.5L47.3 14.7L38.4 14.7L36.6 15.8L35.5 15.8L31.9 15.8L31.7 18.1L26.8 18.1L25.9 18.5L22.1 21.2L20.7 22.8L20.3 21.9L20.1 23.2L8.5 30.6L7.4 32.8L3.8 33.2L3.8 32.8L2.5 32.8L2.2 32.3L1.6 21.4L0 12.5L0 8.9L1.3 8.7L1.3 8.3L2.2 8.7L31.7 8.7L31.9 9.4L53.1 8.9L49.1 8.7L49.3 6.5L57.3 6.2L57.3 6.7L58.9 6.7L59.1 3.3L58.7 3.1L58.7 2L59.8 0.2L60.9 0.4L61.6 1.8L61.6 4.5L60.9 4.7L62.2 5.1L63.1 6.2L64.7 6.2L64.7 6.7L66.7 6.7L66.7 6.2L68.5 6.2L68.5 6.7L70.3 6.7L70.3 6.2L72 6.2L72 6.7L74.1 6.7L74.1 6.2L75.8 6.2L75.8 6.7L77.8 6.7L77.8 6.2L79.6 6.2L79.6 6.7L81.4 6.7L81.4 6.2L83.2 6.2L83.2 6.7L85.2 6.7L85.2 6.2L87 6.2L87 6.7L89 6.7L89 6.2L90.8 6.2L90.8 6.7L92.8 6.7L92.8 6.2L94.6 6.2L94.6 6.7L96.6 6.7L96.6 6.2L98.4 6.2L98.4 6.7L100.1 6.7L100.1 6.2L101.9 6.2L101.9 6.7L103.9 6.7L103.9 6.2L107.7 6.7L107.7 6.2L109.5 6.2L109.5 6.7L111.1 6.7zM93.2 8.9L93.2 10L100.6 10L100.8 9.4L99.9 8.9zM6.2 12.9L5.8 13.2L6.2 14.1L11.2 14.1L11.6 13.8L11.4 12.9zM93.2 14.3L93 15.2L93.5 15.4L100.4 15.2L100.8 15.2L100.8 14.3zM103.7 14.3L103.3 14.5L103.7 15.4L109.7 15.4L110.2 14.3zM10 16.5L8 17.6L7.8 18.5L6.2 19.2L5.6 20.1L6.5 27.4L7.8 27.7L8.7 27.2L14.7 22.3L19.6 18.5L19.6 17.2L17 17.4L10.9 19.2L10.5 17.8L13.2 16.5zM4 18.7L4.2 24.5L4.9 24.8L5.4 24.5L4.9 20.3L4.7 19zM64.7 20.7L63.3 21.2L62.5 22.3L62.2 23.9L62.9 25.7L61.3 23.6L61.6 21L59.8 21.6L59.3 22.5L59.3 24.1L59.8 24.5L60.2 25.4L62.9 26.8L66.9 26.1L68.5 24.1L68.3 21.9L66.7 20.7zM14.5 23.4L10 26.8L10.3 27.4L10.9 27.4L15.2 24.3L15.4 23.6z" fill="currentColor" fill-rule="evenodd"/></svg>
+        <b data-i18n="home.weapons.title">Weapon Viewer</b>
+        <span data-i18n="home.weapons.text">Every weapon and charm up close: attachments, skins and charms, turned and zoomed freely. Rendered with WebGL.</span>
+        <em data-i18n="home.weapons.go">Open the weapons</em>
+      </a>
     </div>
   </section>
-
-  <div class="band">
-    <div class="wrap two">
-      <section id="controls">
-        <h2 data-i18n="nav.keys">Controls</h2>
-        <table class="keys">
-          <tbody>
-            <tr><th><kbd data-i18n="key.click">Click</kbd></th><td data-i18n="key.start">start flying</td></tr>
-            <tr><th><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></th><td data-i18n="key.move">move</td></tr>
-            <tr><th><kbd>E</kbd> <kbd data-i18n="key.space">Space</kbd></th><td data-i18n="key.up">up</td></tr>
-            <tr><th><kbd>Q</kbd> <kbd>C</kbd></th><td data-i18n="key.down">down</td></tr>
-            <tr><th><kbd data-i18n="key.shift">Shift</kbd></th><td data-i18n="key.fast">faster</td></tr>
-            <tr><th><kbd>Alt</kbd></th><td data-i18n="key.slow">slower</td></tr>
-            <tr><th><kbd data-i18n="key.wheel">Wheel</kbd></th><td data-i18n="key.speed">change speed</td></tr>
-            <tr><th><kbd>F</kbd></th><td data-i18n="key.info">what am I looking at</td></tr>
-            <tr><th><kbd>Esc</kbd></th><td data-i18n="key.esc">release the mouse</td></tr>
-          </tbody>
-        </table>
-      </section>
-      <section id="help">
-        <h2 data-i18n="side.req">Before you start</h2>
-        <p data-i18n="how.req">Current Chrome, Edge or Firefox on a Windows PC. A map takes 0.3 to 1.5 GB of graphics memory.</p>
-      <p data-i18n="hw.note">Hardware acceleration has to be on. Chrome, Edge and Opera have it under Settings → System. Restart the browser after changing it.</p>
-      </section>
-    </div>
-  </div>
-
-  <div class="wrap two">
-    <section id="own" hidden>
-      <h2 data-i18n="nav.own">Your own maps</h2>
-      <p data-i18n="card.pkg.text">Maps saved with the R6 Map Viewer (map.json and .r6p files) open from your own disk. They are not uploaded. The R6 Map Viewer itself is not published yet.</p>
-      <label class="btn">
-        <input id="pick-folder" type="file" webkitdirectory directory multiple hidden>
-        <span data-i18n="card.pkg.button">Open folder</span>
-      </label>
-    </section>
-    <section id="beta">
-      <h2 data-i18n="side.beta">Something looks wrong?</h2>
-      <p data-i18n="beta.note">This site is a beta. The maps do not fully work yet: parts may be missing or look wrong. The Design may change without notice.</p>
-      <button id="open-report" class="btn" type="button"><span data-i18n="rep.open">Report a bug / Feature request</span></button>
-    </section>
-  </div>
 </main>
-
-<!-- full-screen viewer -->
-<div id="viewer" class="viewer" hidden>
-  <canvas id="gpu"></canvas>
-  <div class="v-top">
-    <button id="v-close" class="vbtn" data-i18n="v.back">← Maps</button>
-    <div class="v-title"><span id="v-name">—</span><small id="v-ver"></small></div>
-    <div class="v-actions">
-      <button id="v-home" class="vbtn" data-i18n="v.home">Overview</button>
-      <button id="v-spawn" class="vbtn" data-i18n="v.spawn">Spawn</button>
-      <button id="v-settings-btn" class="vbtn" data-i18n="v.settings">View</button>
-      <button id="v-report" class="vbtn" data-i18n="v.report">Report a bug</button>
-    </div>
-  </div>
-  <div class="v-fan" data-i18n="fan.viewer">Beta. Unofficial fan project, not affiliated with Ubisoft.</div>
-  <div id="v-hint" class="v-hint">
-    <b data-i18n="v.hint.title">Click to fly</b>
-    <span data-i18n="v.hint.keys">Esc gives you the mouse back.</span>
-  </div>
-  <div id="v-cross" class="v-cross" hidden></div>
-  <div id="v-hud" class="v-hud"></div>
-  <aside id="v-info" class="v-panel v-info" hidden></aside>
-  <aside id="v-settings" class="v-panel v-settings" hidden>
-    <h3 data-i18n="set.title">View</h3>
-    <div id="set-list"></div>
-  </aside>
-  <div id="v-load" class="v-load" hidden>
-    <div class="v-load-box">
-      <h3 id="load-name">—</h3>
-      <div class="bar"><i id="load-bar"></i></div>
-      <p id="load-text" class="load-text"></p>
-    </div>
-  </div>
-</div>
-
-<!-- a minimized map: stays loaded until it is closed -->
-<div id="v-mini" class="v-mini" role="region" aria-label="Open map" hidden>
-  <span class="v-mini-text"><span data-i18n="mini.label">Map still open</span> <b id="mini-name"></b></span>
-  <button id="mini-open" class="btn primary" type="button" data-i18n="mini.open">Back to the map</button>
-  <button id="mini-close" class="btn" type="button" data-i18n="mini.close">Close map</button>
-</div>
 
 <footer class="foot" id="disclaimer">
   <div class="wrap foot-inner">
@@ -199,6 +95,7 @@
     <p data-i18n="disc.p1">Siege Explorer is an unofficial, non-commercial fan project made by the community. It is not affiliated with, endorsed, sponsored or approved by Ubisoft Entertainment.</p>
     <p data-i18n="disc.p2">Rainbow Six, Rainbow Six Siege, Tom Clancy's and Ubisoft are trademarks of Ubisoft Entertainment in the U.S. and/or other countries. Map names are used only to identify the maps. All game content, including models, textures and maps, belongs to its respective owners. If you are a rights holder and see a problem, please e-mail us at mail@r6siege.net before taking legal action.</p>
     <p data-i18n="disc.p3">The online maps and the floor plan at the top contain content from the game. Your browser loads the maps from our GitHub repository when you open one. All maps are rendered locally on your device.</p>
+    <p data-i18n="disc.p3w">The weapon models, skins and charms are content from the game. Your browser loads them when you open a weapon and draws them on your device.</p>
     <p class="foot-small" data-i18n="disc.p4">Fonts: Saira Condensed and Roboto, both under the SIL Open Font License 1.1 and served from this site. All third-party licences are on the licences page.</p>
     </div>
     <nav class="foot-links">
@@ -215,56 +112,14 @@
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
         <span>Map Repo</span>
       </a>
+      <a id="foot-weapons" class="foot-link" href="https://github.com/N0tLuk3/Siege-Weapons" target="_blank" rel="noopener">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
+        <span>Weapon Repo</span>
+      </a>
     </nav>
   </div>
 </footer>
 
-<!-- report form: ends in a prefilled GitHub issue (or an e-mail when no GitHub repo is set) -->
-<dialog id="report" class="report">
-  <form id="report-form" method="dialog">
-    <div class="rep-head">
-      <h2 data-i18n="rep.title">Report</h2>
-      <button type="button" class="rep-x" id="report-close" aria-label="Close">×</button>
-    </div>
-    <div class="rep-type" role="radiogroup">
-      <label><input type="radio" name="kind" value="bug" checked><span data-i18n="rep.bug">Bug</span></label>
-      <label><input type="radio" name="kind" value="feature"><span data-i18n="rep.feature">Feature request</span></label>
-    </div>
-    <label class="rep-field"><span data-i18n="rep.f.title">Title</span>
-      <input name="title" required maxlength="120" data-i18n-ph="rep.ph.title"></label>
-    <label class="rep-field"><span data-i18n="rep.f.desc">Description</span>
-      <textarea name="desc" required rows="5" data-i18n-ph="rep.ph.desc"></textarea></label>
-    <label class="rep-field rep-bug"><span data-i18n="rep.f.steps">Steps to reproduce</span>
-      <textarea name="steps" rows="3" data-i18n-ph="rep.ph.steps"></textarea></label>
-    <!-- extra GitHub labels; bug/enhancement come from the kind above. api/report.php accepts only these -->
-    <fieldset class="rep-tags">
-      <legend data-i18n="rep.f.tags">Tags (optional)</legend>
-      <label><input type="checkbox" name="tags" value="visual"><i style="--c:#e0508b"></i><span data-i18n="tag.visual">Visual</span></label>
-      <label><input type="checkbox" name="tags" value="accessibility"><i style="--c:#f143ab"></i><span data-i18n="tag.accessibility">Accessibility</span></label>
-      <label><input type="checkbox" name="tags" value="documentation"><i style="--c:#0075ca"></i><span data-i18n="tag.documentation">Documentation</span></label>
-      <label><input type="checkbox" name="tags" value="question"><i style="--c:#d876e3"></i><span data-i18n="tag.question">Question</span></label>
-    </fieldset>
-    <label class="rep-check rep-bug"><input type="checkbox" name="sys" checked><span data-i18n="rep.f.sys">Add browser and GPU info</span></label>
-    <pre id="rep-sys" class="rep-sys rep-bug"></pre>
-    <!-- honeypot: invisible to people, bots tend to fill it -->
-    <label class="rep-hp" aria-hidden="true">Website <input name="website" tabindex="-1" autocomplete="off"></label>
-    <p class="rep-note" id="rep-note"></p>
-    <p class="rep-note rep-links"><a id="rep-issues" href="https://github.com/N0tLuk3/Siege-Explorer-Web/issues" target="_blank" rel="noopener" data-i18n="rep.issues">See existing issues</a><a href="datenschutz.html" target="_blank" data-i18n="rep.privacy">Privacy notice</a></p>
-    <div class="rep-actions">
-      <button type="button" class="btn" id="report-cancel"><span data-i18n="rep.cancel">Cancel</span></button>
-      <button type="submit" class="btn primary"><span id="rep-submit" data-i18n="rep.submit.gh">Continue on GitHub</span></button>
-    </div>
-  </form>
-  <div id="rep-done" class="rep-done" hidden>
-    <h2 data-i18n="rep.done.title">Thank you!</h2>
-    <p data-i18n="rep.done.text">Your report was sent. You can follow it on GitHub.</p>
-    <div class="rep-actions">
-      <a id="rep-done-link" class="btn" href="#" target="_blank" rel="noopener"><span data-i18n="rep.done.link">View on GitHub</span></a>
-      <button type="button" class="btn primary" id="rep-done-close"><span data-i18n="rep.done.close">Close</span></button>
-    </div>
-  </div>
-</dialog>
-
-<script type="module" src="app.js"></script>
+<script type="module" src="home.js"></script>
 </body>
 </html>

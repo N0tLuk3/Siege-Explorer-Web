@@ -10,3 +10,9 @@
 *.r6p
 map.json
 *.forge
+/node_modules
+# weapon models: their own GitHub repo, built here by weapons-export.ts (many GB)
+/web/assets
+/weapons-repo
+# side views for the weapon list, made by weapons-previews.ts; the export copies them
+/weapons-previews

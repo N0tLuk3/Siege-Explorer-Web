@@ -9,7 +9,9 @@
 
 ## Pages
 
-- [Home and map library](https://r6siege.net/): all maps by season, controls, requirements
+- [Home](https://r6siege.net/): start page, leads to the map viewer and the weapon viewer
+- [Map viewer](https://r6siege.net/maps.html): all maps by season, controls, requirements
+- [Weapon viewer](https://r6siege.net/weapons.html): every weapon and charm in 3D (three.js / WebGL 2), with attachments, weapon skins and charms; drag to rotate, wheel to zoom
 - [Legal notice (Impressum)](https://r6siege.net/impressum.html)
 - [Privacy policy](https://r6siege.net/datenschutz.html)
 - [Licences](https://r6siege.net/lizenzen.html): third-party software and fonts

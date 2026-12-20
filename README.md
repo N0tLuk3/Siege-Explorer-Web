@@ -1,8 +1,14 @@
 # Siege Explorer
 
-Unofficial, fan-made website for exploring Rainbow Six Siege maps in 3D with noclip. It is the
-public companion to the desktop R6 Map Viewer: the same renderer, compiled to WebAssembly and
-drawn with WebGPU on the visitor's own graphics card.
+Unofficial, fan-made website for exploring Rainbow Six Siege in 3D. The start page (`index.html`)
+leads to two viewers:
+
+- **Map Viewer** (`maps.html`): maps with noclip. It is the public companion to the desktop R6 Map
+  Viewer: the same renderer, compiled to WebAssembly and drawn with WebGPU on the visitor's own
+  graphics card.
+- **Weapon Viewer** (`weapons.html`): every weapon and charm, with attachments, weapon skins and
+  charms, drawn with three.js (WebGL 2). Built from the Siege Vault website's viewer and laid out
+  like the map page: a list, then a full-screen view that can be minimized.
 
 Live at [r6siege.net](https://r6siege.net/). The maps come from the GitHub repo
 [Siege-Maps](https://github.com/N0tLuk3/Siege-Maps); the browser loads a map's files straight from
@@ -23,6 +29,46 @@ form on the site (no GitHub account needed).
 bun serve.ts        # http://127.0.0.1:8080/ without PHP (WebGPU needs localhost or https)
 ```
 
+### Weapon Viewer
+
+Like the maps, the weapon models live in their own GitHub repo
+([Siege-Weapons](https://github.com/N0tLuk3/Siege-Weapons), set in `web/weapons-config.js`) and the
+browser loads them from raw.githubusercontent.com. `weapons-list.ts` (run by `build.sh`) pins the
+repo's current commit in `web/weapons.json`; without that file the page uses the main branch.
+
+The repo is made from the Siege Website's `public/assets` by `weapons-export.ts`. The source is
+only read. The repo has the skin textures twice: cut down to 256 px (`--skin-size`, no re-encoding) in
+`skin-packs/` for quick swaps, and at full size (mostly 1024 px, 35.6 GB) in `skin-textures-hd/`. The
+viewer shows a picked skin small at once and then loads its full size textures (about 2.8 MB).
+
+The list shows weapon classes, then the weapons of a class as side views. The game data has no
+class: new weapons have to be added to `web/weapons-classes.js`, else they appear under "Other".
+`weapons-previews.ts` renders the side views with the local Chrome, and the charms into sheets of 48
+(`previews/charms-<n>.webp`, `charms.json`). The weapon skins of each weapon
+are packed into a few files (`skin-packs/`); the viewer loads them all when the weapon is opened and
+keeps them in the browser's cache (`web/skin-cache.js`).
+Designs that are saved, or open when another weapon is picked, go to the history (the last 10,
+localStorage `weaponHistory`, as link addresses). "Side by side" shows the weapon twice with a design
+each (`sides` in `web/weapons.js`): one canvas, one camera, `&vs=` in the link.
+
+```bash
+bun weapons-previews.ts                 # → weapons-previews/ (again only when weapons or charms were added)
+bun weapons-export.ts --commit          # → ../Siege-Weapons/, committed in parts of ≤ 1.5 GB
+cd ../Siege-Weapons                     # remote origin is already set
+git fetch origin                        # fails on an empty repo: then use "main" instead of "origin/main..main"
+for c in $(git rev-list --reverse origin/main..main); do git push origin $c:refs/heads/main; done
+cd - && bun weapons-list.ts                # pin the new commit in web/weapons.json
+```
+
+Local preview without GitHub (skins cut down on the fly, as in the export):
+
+```bash
+WEAPON_ASSETS="D:/CraftAnything/Siege Website/public/assets" SKIN_SIZE=256 bun serve.ts
+```
+
+three.js and the DDS decoder for skins are bundled into `web/vendor/` (committed). After changing
+`weapons-src/` or the versions in `package.json`: `bun install && bun vendor.ts`.
+
 ## Hosting
 
 Upload the contents of `web/` to a web space with PHP 8.1 and Apache (`.htaccess`), including the
@@ -42,4 +88,6 @@ hidden `.htaccess` files. After uploading, reload with Ctrl+F5.
 - `maps-list.ts`, `licenses.ts`: generators for `web/maps.json` and `web/lizenzen.html`
 - `plan.ts`: draws the floor plans for the page header (`web/plans/`, `web/plans.js`) by cutting real maps at one height; the page shows a random one
 - `serve.ts`: local preview (static only: no PHP, no `.htaccess`)
-- `web/`: the website
+- `web/`: the website: `index.html` + `home.js` (start page), `maps.html` + `maps.js` (map viewer), `weapons.html` + `weapons.js` (weapon viewer), `lang.js` + `i18n.js` (texts, EN/DE)
+- `weapons-src/`, `vendor.ts`: sources of the bundles in `web/vendor/` (three.js, skin worker)
+- `weapons-previews.ts`, `weapons-export.ts`, `weapons-list.ts`: render the side views, build the weapon repo, and pin it in `web/weapons.json`

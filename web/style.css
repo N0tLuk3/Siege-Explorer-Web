@@ -210,3 +210,89 @@ kbd { display: inline-block; min-width: 27px; margin-right: 3px; padding: 2px 7p
 /* 404 page */
 .notfound .nf-code { margin: 0; font: 800 96px/1 var(--head); color: var(--red); }
 .notfound h1[lang="en"] { margin-top: 36px; }
+
+/* landing page: two ways in */
+.nav a[aria-current="page"] { color: #fff; box-shadow: 0 2px var(--red); }
+.choose { padding-top: 48px; padding-bottom: 64px; }
+.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+.choice { display: grid; align-content: start; gap: 10px; padding: 26px 26px 22px; background: #23272c; border-radius: 3px; text-decoration: none; color: var(--text); }
+.choice-icon { width: 46px; height: 46px; color: var(--red); margin-bottom: 6px; }
+.choice-icon.wide { width: auto; max-width: 100%; justify-self: start; }
+.choice b { font: 700 34px/1.05 var(--head); color: #fff; }
+.choice span { max-width: 30em; color: var(--dim); font-size: 16px; }
+.choice em { font-style: normal; margin-top: 10px; font-weight: 500; color: #fff; }
+.choice em::after { content: " →"; }
+.choice:hover { background: #9e2f22; color: #fff; }
+.choice:hover .choice-icon { color: #fff; }
+.choice:hover span { color: #f6d5cd; }
+@media (max-width: 760px) { .choices { grid-template-columns: 1fr; } .choice b { font-size: 28px; } }
+
+/* weapon viewer: list and 3D view share the map page's parts; these are the extras */
+.intro.single .wrap { grid-template-columns: minmax(0, 1fr); }
+.two.one { grid-template-columns: minmax(0, 1fr); }
+#weapons { scroll-margin-top: 60px; }
+.intro-stats { margin: 26px 0 0 !important; font: 600 22px var(--head); color: #f6d5cd; }
+.weapon b { font-size: 20px; }
+.lib-where { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+/* weapons with their side view, as in the game's loadout */
+.map.pic { justify-content: flex-start; gap: 4px; }
+.map.pic img, .map.pic svg { display: block; width: 100%; height: auto; aspect-ratio: 2 / 1; margin-bottom: 8px; }
+.map.pic svg { color: var(--dim); }
+/* charms: one cell of a sheet (weapons.js placeCells) */
+.map.pic .cell { display: block; position: relative; overflow: hidden; width: 78%; aspect-ratio: 1; margin: 0 auto 8px; }
+.map.pic .cell img { position: absolute; max-width: none; aspect-ratio: auto; margin: 0; }
+.map.pic:hover svg { color: #fff; }
+.tiles.classes { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin-top: 30px; }
+.classes .weapon b { font-size: 25px; }
+@media (max-width: 560px) { .tiles.classes { grid-template-columns: 1fr 1fr; } .classes .weapon b { font-size: 18px; } }
+.viewer.wv { background: #101214; }
+.viewer.wv.light { background: #d9dcdf; }
+.viewer.wv.light .v-title, .viewer.wv.light .v-hud, .viewer.wv.light .v-fan { color: #17191c; text-shadow: none; }
+.viewer.wv.light .v-hud b { color: #000; }
+.wv-mount { position: absolute; inset: 0; }
+.wv-mount canvas { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+.v-panel .row.wide { grid-template-columns: 1fr; gap: 4px; }
+.v-panel .row.wide select, .v-panel .row.wide input[type=search] { grid-column: auto; width: 100%; }
+.v-panel input[type=search] { background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; font: 14px var(--body); }
+.v-panel .row select:disabled { opacity: .55; }
+.v-panel .row small { color: var(--dim); font-size: 12.5px; }
+.v-panel .row > span small { margin-left: 6px; }
+.hist { display: block; width: 100%; padding: 6px 10px; margin: 0 0 5px; text-align: left; background: var(--raised); color: var(--text); border: 1px solid var(--line); border-radius: 3px; cursor: pointer; overflow-wrap: anywhere; }
+.hist:hover { border-color: #8b929b; }
+.hist[aria-current] { border-color: var(--red); }
+.hist b { display: block; color: #fff; font-weight: 500; font-size: 14px; }
+.hist span { color: var(--dim); font-size: 12.5px; }
+.v-panel .save-row { margin: 0 0 12px; }
+.v-panel .btn:disabled { opacity: .55; }
+@media (min-width: 561px) { .wv .v-panel { top: calc(var(--v-top, 46px) + 10px); max-height: calc(100% - var(--v-top, 46px) - 54px); } }
+/* side by side: one canvas, two halves with a name each; an open panel takes its place beside them */
+.v-sides { position: absolute; inset: 0; display: flex; pointer-events: none; }
+.v-sides[hidden] { display: none; }
+.v-sides > div { flex: 1; min-width: 0; min-height: 0; padding: 10px 12px 0; text-align: center; }
+.v-sides > div + div { border-left: 1px solid #4a5058; }
+.v-sides.rows { flex-direction: column; }
+.v-sides.rows > div + div { border-left: 0; border-top: 1px solid #4a5058; }
+.v-sides .vbtn { pointer-events: auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.v-sides .vbtn[aria-pressed=true] { border-color: var(--red); }
+.v-sides small { color: var(--dim); margin-left: 6px; }
+.viewer.split :is(.wv-mount, .v-sides) { top: var(--v-top, 46px); }
+@media (min-width: 861px) { .viewer.split:has(.v-panel:not([hidden])) :is(.wv-mount, .v-sides) { right: 334px; } }
+.recent { margin-top: 24px; }
+.recent h3 { margin: 0 0 8px; }
+#recent-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+#recent-list .hist { margin: 0; }
+.v-panel .p-note { margin: 0 0 10px; color: var(--dim); font-size: 13px; }
+.v-panel .p-actions { display: flex; gap: 6px; margin-top: 12px; }
+.v-panel .p-actions .btn { padding: 5px 10px; font-size: 13.5px; }
+.v-panel h4 { margin: 14px 0 4px; font: 600 15px var(--head); color: #fff; letter-spacing: .02em; }
+.v-err { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, 88vw); padding: 14px 16px; background: #3a2420; color: #ffd9d2; border-radius: 3px; }
+.v-err p { margin: 0 0 10px; }
+.v-spin { position: absolute; left: 50%; bottom: 64px; transform: translateX(-50%); padding: 8px 14px; background: rgba(22, 24, 27, .88); border-radius: 3px; font-size: 13.5px; color: #dfe1e3; pointer-events: none; }
+@media (max-width: 860px) { .v-actions { flex-wrap: wrap; justify-content: flex-end; } }
+@media (max-width: 560px) { .v-panel { left: 8px; right: 8px; width: auto; top: auto; bottom: 8px; max-height: 55%; } }
+/* narrow screens: the weapon viewer's buttons in one row of their own that can be swiped */
+@media (max-width: 860px) {
+  .wv .v-top { flex-wrap: wrap; gap: 8px 14px; }
+  .wv .v-actions { flex: 0 0 100%; min-width: 0; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  .wv .v-actions .vbtn { flex: none; }
+}

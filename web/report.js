@@ -64,6 +64,7 @@ function systemInfo() {
     `Screen: ${screen.width}×${screen.height} @${window.devicePixelRatio || 1}x`,
     `Page language: ${document.documentElement.lang}`,
     c.map ? `Last map: ${c.map}` : "",
+    c.weapon ? `Last weapon: ${c.weapon}` : "",
     c.pos ? `Camera position: ${c.pos}` : "",
     c.error ? `Last error: ${c.error}` : "",
   ].filter(Boolean).join("\n");

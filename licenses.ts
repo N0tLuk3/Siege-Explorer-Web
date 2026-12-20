@@ -48,9 +48,18 @@ const fonts = [
 const mit = readFileSync(rustMit, "utf8").replace(/\r/g, "").trim();
 const mitBody = mit.slice(mit.indexOf("Permission is hereby granted"));
 const icons = [item("Octicons (GitHub mark)", "MIT", `MIT License\n\nCopyright (c) GitHub Inc.\n\n${mitBody}`)];
+// JavaScript libraries bundled into web/vendor by vendor.ts (weapon viewer)
+const npm = ["three", "tex-decoder", "bireader"].filter((n) => existsSync(join(here, "node_modules", n))).map((n) => {
+  const dir = join(here, "node_modules", n);
+  const p = JSON.parse(readFileSync(join(dir, "package.json"), "utf8"));
+  const file = readdirSync(dir).find((f) => /^(licen[sc]e|copying)/i.test(f));
+  if (!file) throw new Error(`no licence file in ${n}`);
+  return item(`${n} ${p.version}`, p.license ?? "", readFileSync(join(dir, file), "utf8").replace(/\r/g, "").trim());
+});
 const rust = [
   item("Rust standard library", "MIT OR Apache-2.0", `Copyright (c) The Rust Project Contributors\n\n${mitBody}`),
   ...pkgs.map((p) => item(`${p.name} ${p.version}`, p.license ?? "", licenceText(p))),
+  ...npm,
 ];
 
 writeFileSync(join(here, "web/lizenzen.html"), `<!doctype html>

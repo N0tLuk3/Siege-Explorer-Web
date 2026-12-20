@@ -20,3 +20,7 @@ bun licenses.ts
 
 # list of the online maps (web/maps.json)
 bun maps-list.ts
+
+# weapon repo pinned to its current commit (web/weapons.json); the page falls back to the main
+# branch, so a missing repo does not stop the build
+bun weapons-list.ts || echo "weapons.json not updated (weapon repo not reachable)"

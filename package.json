@@ -1,0 +1,9 @@
+{
+  "name": "siege-explorer-web",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "three": "0.183.2",
+    "tex-decoder": "2.0.0"
+  }
+}
