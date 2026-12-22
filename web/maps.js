@@ -2,10 +2,12 @@
 // (read with the File API, nothing is uploaded) or from the map repo on GitHub: the list is
 // fetched from this site (api/maps.php), the map files straight from GitHub.
 import { Viewer } from "./pkg/maps_online.js";
-import { wasm } from "./wasm.js";
+import { wasm, wasmModule } from "./wasm.js";
+import { loadParts } from "./load.js";
 import { TEXT } from "./i18n.js";
 import { setupReport, refreshReport, openReport } from "./report.js";
 import { PLANS } from "./plans.js";
+import { isTouch, setupTouch } from "./touch.js";
 
 // for the bug report's system info
 const reportCtx = { map: "", error: "", bc: undefined };
@@ -62,10 +64,29 @@ async function gpuProblem() {
   if (!("gpu" in navigator)) return "err.webgpu";
   // the browser knows WebGPU but may hand out no graphics card (hardware acceleration off, blocked driver)
   const a = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }).catch(() => null);
+  if (a) hasBC = a.features.has("texture-compression-bc");
   return a ? "" : "err.adapter";
 }
+let hasBC = true; // the graphics card reads the game's own texture format
 let gpuIssue = "";
-gpuProblem().then((k) => { gpuIssue = k; if (k) warn(t(k)); });
+const gpuChecked = gpuProblem().then((k) => { gpuIssue = k; if (k) warn(t(k)); else wasmModule().catch(() => {}); });
+
+// Phones and tablets: graphics memory for the textures of a map, in MB (estimated, no browser tells
+// its limit). Once a map was too much for the device, the next size down is used from then on.
+const TEX_MB = [80, 48, 28];
+const store = (area, k, v) => { try { const s = window[area]; if (v === undefined) return s.getItem(k); if (v === null) s.removeItem(k); else s.setItem(k, v); } catch { /* storage blocked */ } return null; };
+let texTier = Math.min(+(store("localStorage", "tex-tier") ?? ((navigator.deviceMemory ?? 8) <= 3 ? 1 : 0)) || 0, TEX_MB.length - 1);
+/** @returns the text key of what to tell the visitor */
+function lessTextures() {
+  if (!isTouch || texTier >= TEX_MB.length - 1) return "err.gpulost";
+  store("localStorage", "tex-tier", ++texTier);
+  return "err.gpulost.touch";
+}
+// a browser that runs out of memory throws the page away without a word and loads it anew: the mark
+// of an open map is then still there
+const markOpen = (on) => { if (isTouch) store("sessionStorage", "map-open", on ? "1" : null); };
+if (store("sessionStorage", "map-open")) { markOpen(false); lessTextures(); }
+window.addEventListener("pagehide", () => markOpen(false));
 
 // ---------- folder → map list ----------
 /** @type {{dir:string, man:any, files:Map<string,File>, version:string, missing:string[]}[]} */
@@ -92,7 +113,7 @@ function repoFile(url, name) {
     if (!r.ok) throw new Error(r.status === 429 ? t("err.busy") : `${name}: HTTP ${r.status}`);
     return r;
   };
-  return { arrayBuffer: async () => (await get()).arrayBuffer(), text: async () => (await get()).text() };
+  return { url, text: async () => (await get()).text() };
 }
 async function mapList() {
   // maps.json is the list from the last upload, for when PHP is missing or GitHub is down
@@ -237,14 +258,28 @@ function sizeCanvas() {
 }
 window.addEventListener("resize", sizeCanvas);
 
-async function ensureViewer() {
-  if (viewer) return viewer;
+/** the browser took the graphics memory back (phones do that): the next map starts a new viewer */
+function dropViewer() {
+  const v = viewer;
+  viewer = null;
+  running = false;
+  try { v.unload(); v.free(); } catch { /* already gone */ }
+}
+
+let creating = null;
+function ensureViewer() {
+  if (viewer?.is_lost()) dropViewer();
+  if (viewer) return Promise.resolve(viewer);
+  // a second map clicked meanwhile waits for the same viewer
+  return (creating ??= createViewer().finally(() => { creating = null; }));
+}
+async function createViewer() {
   const problem = await gpuProblem();
   if (problem) throw new Error(t(problem));
   await wasm();
   sizeCanvas();
-  viewer = await Viewer.create(canvas);
-  if (!viewer.has_bc()) warn(t("err.bc"));
+  viewer = await Viewer.create(canvas, isTouch, TEX_MB[texTier]);
+  touch.speed(JSON.parse(viewer.hud()).speed);
   applySettings();
   return viewer;
 }
@@ -258,6 +293,7 @@ function setLoad(frac, text) {
 let shown = null; // the map in the viewer
 let ready = false; // ... and it has finished loading
 let loadId = 0; // a newer load or "close map" stops an older load
+let job = null; // the running download
 
 function showViewer() {
   $("#viewer").hidden = false;
@@ -269,10 +305,13 @@ async function openMap(m) {
   if (m === shown) {
     // the minimized map: back to it, camera where it was
     showViewer();
+    markOpen(true);
     if (ready) { $("#v-hint").hidden = false; startLoop(); }
     return;
   }
   const id = ++loadId;
+  job?.cancel();
+  markOpen(true);
   shown = m;
   ready = false;
   running = false;
@@ -286,30 +325,25 @@ async function openMap(m) {
   reportCtx.map = `${m.man.name || m.man.key} (${m.version || "no season"}, ${m.repo ? `online: ${m.dir}` : "own files"})`;
   reportCtx.error = "";
   try {
-    const v = await ensureViewer();
+    for (const p of m.man.parts || []) if (!m.files.get(p.file)) throw new Error(t("err.part", { f: p.file }));
+    await gpuChecked;
+    // the download starts while the graphics card is being set up
+    const opened = ensureViewer().then((v) => { if (id === loadId) v.begin_load(); return v; });
+    const parts = m.man.parts || [];
+    job = loadParts({
+      parts, files: m.files, viewer: opened, lite: isTouch || !hasBC, etc: !hasBC,
+      onProgress: (a, b) => { if (id === loadId) setLoad(a / b * 0.97, t("load.get", { n: parts.length, a: (a / 1e6).toFixed(0), b: (b / 1e6).toFixed(0) })); },
+    });
+    const manifestText = m.files.get("map.json").text();
+    manifestText.catch(() => {});
+    await job.done;
+    if (id !== loadId) return; // another map was opened, or this one closed
+    const v = await opened;
     reportCtx.bc = v.has_bc();
-    v.begin_load();
-    // scene part first (it lists the textures), then geometry, then textures
-    const rank = (f) => (f.startsWith("scene") ? 0 : f.startsWith("geo") ? 1 : 2);
-    const parts = [...(m.man.parts || [])].sort((a, b) => rank(a.file) - rank(b.file) || a.file.localeCompare(b.file));
-    for (const p of parts) if (!m.files.get(p.file)) throw new Error(t("err.part", { f: p.file }));
-    // downloads run up to AHEAD parts in front of the one being unpacked, so the network and the
-    // unpacking overlap (one part at a time was idle on one side most of the time)
-    const AHEAD = 3;
-    const pending = [];
-    const fetchPart = (i) => { if (i < parts.length && !pending[i]) { pending[i] = m.files.get(parts[i].file).arrayBuffer(); pending[i].catch(() => {}); } };
-    for (let i = 0; i < parts.length; i++) {
-      for (let k = i; k <= i + AHEAD; k++) fetchPart(k);
-      setLoad(i / (parts.length + 1), t("load.read", { f: parts[i].file, i: i + 1, n: parts.length }));
-      const bytes = new Uint8Array(await pending[i]);
-      pending[i] = null;
-      if (id !== loadId) return; // another map was opened, or this one closed
-      v.add_part(bytes);
-      await new Promise((r) => setTimeout(r, 0)); // let the progress bar paint
-    }
-    setLoad(parts.length / (parts.length + 1), t("load.build"));
-    await new Promise((r) => setTimeout(r, 30));
-    const manifest = await m.files.get("map.json").text();
+    if (v.is_lost()) throw new Error("device lost"); // told below
+    setLoad(0.98, t("load.build"));
+    await new Promise((r) => setTimeout(r, 20));
+    const manifest = await manifestText;
     if (id !== loadId) return;
     const info = JSON.parse(v.finish_load(manifest));
     if (info.name) $("#v-name").textContent = info.name;
@@ -320,7 +354,13 @@ async function openMap(m) {
     if (!$("#viewer").hidden) startLoop(); // minimized while loading: draws once opened again
   } catch (err) {
     if (id !== loadId) return;
-    reportCtx.error = err?.message ?? String(err);
+    job?.cancel();
+    const lost = viewer?.is_lost() ? lessTextures() : "";
+    markOpen(false);
+    reportCtx.error = lost ? t(lost) : err?.status === 429 ? t("err.busy") : err?.message ?? String(err);
+    // free what was loaded so far; opening the map again tries once more
+    shown = null;
+    viewer?.unload();
     setLoad(0, t("err.load", { e: reportCtx.error }));
   }
 }
@@ -329,7 +369,9 @@ async function openMap(m) {
 function minimizeViewer() {
   if (document.pointerLockElement) document.exitPointerLock();
   running = false;
+  markOpen(false);
   viewer?.clear_keys();
+  touch.reset();
   $("#viewer").hidden = true;
   document.body.style.overflow = "";
   $("#mini-name").textContent = `${$("#v-name").textContent} ${shown?.version || ""}`.trim();
@@ -338,6 +380,8 @@ function minimizeViewer() {
 /** unloads the map and frees the graphics memory */
 function closeMap() {
   loadId++;
+  job?.cancel();
+  markOpen(false);
   running = false;
   shown = null;
   ready = false;
@@ -375,6 +419,18 @@ function startLoop() {
     if (!running) return;
     const dt = (now - last) / 1000;
     last = now;
+    if (viewer.is_lost()) {
+      // taken away in the background is normal on phones; while flying the map was too much
+      const why = document.hidden ? "err.gpulost" : lessTextures();
+      markOpen(false);
+      dropViewer();
+      shown = null;
+      ready = false;
+      reportCtx.error = t(why);
+      setLoad(0, reportCtx.error);
+      $("#v-load").hidden = false;
+      return;
+    }
     sizeCanvas();
     try { viewer.frame(dt); } catch (e) { console.error(e); }
     hudT += dt;
@@ -392,7 +448,7 @@ function drawHud() {
 }
 
 // noclip: pointer lock while flying
-canvas.addEventListener("click", () => { if (viewer && !document.pointerLockElement) canvas.requestPointerLock(); });
+canvas.addEventListener("click", () => { if (viewer && !document.pointerLockElement && !touch.justTouched()) canvas.requestPointerLock?.(); });
 document.addEventListener("pointerlockchange", () => {
   const on = document.pointerLockElement === canvas;
   viewer?.set_flying(on);
@@ -404,11 +460,7 @@ window.addEventListener("mouseup", (e) => {
   if (e.button !== 2 || !rightDown) return;
   rightDown = false;
   // a right click without dragging: object info at that spot
-  if (rightMoved < 4 && viewer && !document.pointerLockElement) {
-    const r = canvas.getBoundingClientRect();
-    const k = canvas.width / r.width;
-    showPick(viewer.pick((e.clientX - r.left) * k, (e.clientY - r.top) * k));
-  }
+  if (rightMoved < 4 && viewer && !document.pointerLockElement) pickAt(e.clientX, e.clientY);
 });
 canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 window.addEventListener("mousemove", (e) => {
@@ -429,13 +481,28 @@ window.addEventListener("keydown", (e) => {
 window.addEventListener("keyup", (e) => { if (viewer && FLY_KEYS.has(e.code)) { e.preventDefault(); viewer.key(e.code, false); } });
 window.addEventListener("blur", () => viewer?.clear_keys());
 
+/** object info at a spot of the page */
+function pickAt(x, y) {
+  const r = canvas.getBoundingClientRect();
+  const k = canvas.width / r.width;
+  showPick(viewer.pick((x - r.left) * k, (y - r.top) * k));
+}
+const touch = setupTouch({
+  canvas,
+  get: () => viewer,
+  onStart: () => { const h = $("#v-hint"), was = !h.hidden; h.hidden = true; return was; },
+  onTap: (x, y) => { if (viewer && ready) pickAt(x, y); },
+});
+$("#v-info").addEventListener("click", (e) => { if (e.target.closest(".v-x")) $("#v-info").hidden = true; });
+
 function showPick(json) {
   const box = $("#v-info");
   box.hidden = false;
-  if (!json) { box.innerHTML = `<h3>${t("info.title")}</h3><p>${t("info.none")}</p>`; return; }
+  const head = `<button type="button" class="v-x" aria-label="${t("rep.done.close")}">×</button><h3>${t("info.title")}</h3>`;
+  if (!json) { box.innerHTML = `${head}<p>${t("info.none")}</p>`; return; }
   const h = JSON.parse(json);
   const tex = h.textures.map((x) => `<tr><td>${x.slot}</td><td><code>${esc(x.uid)}</code></td><td>${x.w ?? "?"}×${x.h ?? "?"}</td></tr>`).join("");
-  box.innerHTML = `<h3>${t("info.title")}</h3>
+  box.innerHTML = `${head}
     <p>${t("info.dist")}: <b>${h.dist.toFixed(1)} m</b></p>
     <p>${t("info.mesh")}: <code>${esc(h.mesh)}</code></p>
     <p>${t("info.mat")}: <code>${esc(h.material)}</code> · ${t("info.opacity")} ${h.opacity?.toFixed(2) ?? "?"}</p>
@@ -464,6 +531,8 @@ const SETTINGS = [
   { k: "view_mode", select: 5, v: 0 },
 ];
 const values = Object.fromEntries(SETTINGS.map((s) => [s.k, s.v]));
+// phones start with fewer pixels and fewer small objects; both can be changed under "View"
+if (isTouch) Object.assign(values, { res: 0.75, detail: 0.003 });
 try { Object.assign(values, JSON.parse(localStorage.getItem("view") || "{}")); } catch { /* storage blocked */ }
 
 function saveSettings() { try { localStorage.setItem("view", JSON.stringify(values)); } catch { /* storage blocked */ } }
@@ -475,7 +544,7 @@ function buildSettings() {
   for (const s of SETTINGS) {
     const row = document.createElement("label");
     row.className = "row" + (s.check ? " check" : "");
-    const name = `<span>${t("set." + s.k)}</span>`;
+    const name = `<span>${t("set." + s.k + (isTouch && (s.k === "mouse" || s.k === "invert") ? ".touch" : ""))}</span>`;
     if (s.check) {
       row.innerHTML = `${name}<input type="checkbox"${values[s.k] ? " checked" : ""}>`;
       row.querySelector("input").addEventListener("change", (e) => { values[s.k] = e.target.checked ? 1 : 0; viewer?.set_option(s.k, values[s.k]); saveSettings(); });

@@ -14,5 +14,8 @@ map.json
 # weapon models: their own GitHub repo, built here by weapons-export.ts (many GB)
 /web/assets
 /weapons-repo
+# operator models: converted game files and list pictures; the repo itself is ../Siege-Operator
+/operators-cache
+/operators-previews
 # side views for the weapon list, made by weapons-previews.ts; the export copies them
 /weapons-previews

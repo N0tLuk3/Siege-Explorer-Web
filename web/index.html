@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Siege Explorer</title>
-<meta name="description" content="Unofficial, fan-made Rainbow Six Siege explorer: fly through maps with noclip and look at every weapon in 3D, rendered on your own device. Not affiliated with Ubisoft.">
+<meta name="description" content="Unofficial, fan-made Rainbow Six Siege explorer: fly through maps with noclip and look at every weapon and operator in 3D, rendered on your own device. Not affiliated with Ubisoft.">
 <link rel="canonical" href="https://r6siege.net/">
 <!-- link previews (Discord, WhatsApp, X, ...) -->
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Siege Explorer">
-<meta property="og:title" content="Siege Explorer: Rainbow Six Siege maps and weapons in 3D">
-<meta property="og:description" content="Unofficial, fan-made explorer: fly through maps with noclip and look at every weapon in 3D. Not affiliated with Ubisoft.">
+<meta property="og:title" content="Siege Explorer: Rainbow Six Siege maps, weapons and operators in 3D">
+<meta property="og:description" content="Unofficial, fan-made explorer: fly through maps with noclip and look at every weapon and operator in 3D. Not affiliated with Ubisoft.">
 <meta property="og:url" content="https://r6siege.net/">
 <meta property="og:image" content="https://r6siege.net/og-image.png">
 <meta property="og:image:width" content="1200">
@@ -44,6 +44,7 @@
     <nav class="nav">
       <a href="maps.html" data-i18n="nav.maps">Maps</a>
       <a href="weapons.html" data-i18n="nav.weapons">Weapons</a>
+      <a href="operators.html" data-i18n="nav.operators">Operators</a>
       <a href="https://github.com/N0tLuk3/Siege-Explorer-Web/issues" target="_blank" rel="noopener" data-i18n="nav.issues">Issues ↗</a>
     </nav>
     <div class="lang" role="group" aria-label="Language">
@@ -56,7 +57,7 @@
   <div class="wrap">
     <div class="intro-text">
       <h1 data-i18n="home.title">Siege in 3D, in your browser</h1>
-      <p data-i18n="home.text">Fly through old maps with noclip or turn every weapon in your hand. Nothing to install.</p>
+      <p data-i18n="home.text">Fly through old maps with noclip, turn every weapon in your hand or walk around an operator. Nothing to install.</p>
       <p class="intro-fan" data-i18n="fan.short">Beta version. Unofficial fan project, not affiliated with Ubisoft.</p>
     </div>
     <figure class="plan">
@@ -84,6 +85,13 @@
         <span data-i18n="home.weapons.text">Every weapon and charm up close: attachments, skins and charms, turned and zoomed freely. Rendered with WebGL.</span>
         <em data-i18n="home.weapons.go">Open the weapons</em>
       </a>
+      <a class="choice" href="operators.html">
+        <!-- head and shoulders of Castle, traced from his preview picture -->
+        <svg class="choice-icon wide" viewBox="0 0 72.5 46" aria-hidden="true"><path d="M34.8 0L35.8 0.3L37.7 2.1L37.7 3.2L38.8 4.3L40.4 4.5L40.4 4.8L42 5.3L42.3 5.9L43.3 6.2L44.1 7L44.1 7.5L45.5 8.6L45.5 9.1L46 9.6L46 10.4L46.3 10.4L46.3 11.2L46.5 11.2L46.5 12.3L48.1 13.9L47.9 15.5L46.5 16L45.7 16.8L45.7 17.4L46.8 17.7L47.3 16.8L47.9 16.8L48.1 17.7L48.4 17.7L48.4 18.7L48.7 18.7L48.4 20.3L48.7 20.3L48.9 24.3L49.2 24.3L48.9 25.4L48.4 25.9L47.9 25.9L47.3 27L44.7 26.7L44.4 25.9L44.1 25.9L44.1 25.1L42.5 25.4L42.3 23.5L42 23.5L42.3 19.5L41.7 19.8L41.5 20.9L40.7 20.9L40.4 22.7L39 24.3L38.2 24.3L36.9 25.4L35 25.1L34.2 25.9L33.4 25.9L32.9 24.9L32.1 24.9L31.6 25.4L30.5 25.4L30.2 24.9L31 24.3L31 23.3L30.8 23.3L30.8 22.7L29.4 22.2L29.4 21.4L31.3 21.7L31.8 22.2L31.8 22.7L32.6 23.3L32.9 24.3L34.2 24.6L34.2 24.3L35.6 24.3L35.6 24.1L36.4 24.1L36.4 23.8L37.2 23.5L36.6 21.1L35.8 21.1L35.8 21.4L35 21.4L35 21.7L33.4 21.7L32.9 21.1L32.9 20.1L30.8 20.1L30.8 20.3L27.3 20.1L27.3 21.4L26.7 21.9L25.7 21.9L25.4 21.7L25.4 20.6L25.9 20.1L25.7 19.5L23.8 19.5L23.8 19.8L23.3 19.8L23.3 20.3L24.3 21.1L24.3 22.7L25.9 24.3L25.9 24.9L24.6 25.4L24.6 26.2L24.9 26.2L24.9 28.1L25.1 28.1L25.4 29.2L26.2 29.7L26.2 30.8L27 31.8L27 33.2L26.2 33.4L26.2 34L26.5 34L26.5 34.5L27 34.5L27 34.8L28.1 35L28.3 35.6L28.9 35.6L30.5 37.4L31.8 37.7L31.6 38.2L30.2 38L30.2 37.7L29.4 38L29.4 38.5L28.9 38.8L28.9 39.6L29.7 40.4L32.6 40.7L32.9 39.6L34.2 39L34.8 37.4L36.9 37.2L37.4 36.6L37.4 36.1L39.3 34.2L39.6 33.2L41.2 32.1L41.2 31.6L42 30.8L42 29.4L42.8 28.6L45.2 28.6L45.5 28.9L45.5 29.7L44.7 30L41.2 33.4L41.2 34L40.4 34.5L40.4 35L38.8 36.4L38.8 36.9L37.7 37.7L37.7 38.2L37.2 38.5L36.6 39.8L35.8 40.1L35.6 41.2L33.7 41.5L33.7 42L33.2 42.5L33.2 43.3L34.2 43.3L34.8 44.4L35.6 44.4L36.6 43.1L37.2 43.1L37.4 42.5L38.2 42.3L38.8 41.5L39.3 41.5L40.1 40.7L40.7 40.7L40.9 40.1L41.5 40.1L41.7 39.3L42.3 38.8L42.8 38.8L43.1 38L43.6 38L43.6 37.4L44.9 36.4L44.9 35.8L45.5 35.3L47.6 35.3L47.6 35.6L48.4 35.6L48.4 35.8L50.5 36.4L50.5 36.6L51.6 36.6L51.6 36.9L52.7 36.9L52.7 37.2L55.9 37.2L55.9 37.4L57 37.7L57.2 38.2L57.8 38.2L58.3 38.8L58.3 39.3L58.6 39.3L58.6 39.8L59.4 40.9L59.6 43.3L62 43.6L62.3 42.5L62.8 42.5L62.8 42.3L64.7 42.3L65.3 41.7L66.6 41.7L66.6 42L69.5 42.8L70.9 44.1L70.6 45.5L72.2 45.5L72.5 46L56.4 46L56.4 45.5L55.9 46L54 46L54 45.2L54.3 45.2L54 44.4L51.6 44.1L51.6 43.9L50 44.1L49.7 45.2L49.5 45.2L49.5 46L0 46L2.1 43.6L2.7 43.6L2.9 43.1L3.5 43.1L4.3 42.3L6.4 42L6.4 41.7L7.2 41.7L7.2 41.5L8.6 41.2L8.6 40.9L11.8 40.9L11.8 40.7L13.6 40.4L14.2 39.8L14.4 38.5L16.6 36.9L21.1 36.6L21.1 36.4L23 36.1L23 35.8L24.1 35.6L23.8 32.6L24.1 32.6L24.1 31.3L24.6 30.8L24.6 28.3L23.8 27.5L23.8 26.7L23.3 26.5L23.3 25.9L22.7 25.4L21.4 26.2L21.4 25.1L22.5 24.9L22.5 24.1L21.7 23.3L21.9 20.6L21.7 20.6L21.7 19.8L21.1 19.3L21.1 18.2L21.4 18.2L21.1 17.4L21.4 17.1L20.6 16.6L20.6 15.5L21.1 15.2L21.1 13.6L21.4 13.6L21.7 12.8L22.7 12.8L23.5 9.6L24.1 9.4L24.9 7.5L25.4 7.5L27 5.6L27.5 5.6L27.5 5.3L28.1 5.3L29.2 4.5L31 4.3L31.3 3.5L31.8 3.2L32.4 1.6L33.7 0.3zM37.4 19.3L37.2 19.5L37.4 20.9L38.2 20.9L38.8 21.9L39 21.9L39 20.9L39.3 20.9L39.3 20.3L40.7 20.1L40.4 19.5zM25.1 39.6L25.9 42.8L26.7 43.3L27 44.1L27.5 44.1L27.3 42L26.7 41.7L26.5 40.7L25.9 40.1L25.4 40.1L25.4 39.6z" fill="currentColor" fill-rule="evenodd"/></svg>
+        <b data-i18n="home.operators.title">Operator Viewer</b>
+        <span data-i18n="home.operators.text">Every operator from head to toe: uniforms and headgear, freely combined, turned and zoomed. Rendered with WebGL.</span>
+        <em data-i18n="home.operators.go">Open the operators</em>
+      </a>
     </div>
   </section>
 </main>
@@ -96,6 +104,7 @@
     <p data-i18n="disc.p2">Rainbow Six, Rainbow Six Siege, Tom Clancy's and Ubisoft are trademarks of Ubisoft Entertainment in the U.S. and/or other countries. Map names are used only to identify the maps. All game content, including models, textures and maps, belongs to its respective owners. If you are a rights holder and see a problem, please e-mail us at mail@r6siege.net before taking legal action.</p>
     <p data-i18n="disc.p3">The online maps and the floor plan at the top contain content from the game. Your browser loads the maps from our GitHub repository when you open one. All maps are rendered locally on your device.</p>
     <p data-i18n="disc.p3w">The weapon models, skins and charms are content from the game. Your browser loads them when you open a weapon and draws them on your device.</p>
+    <p data-i18n="disc.p3o">The operator models, uniforms and headgear are content from the game. Your browser loads them from our GitHub repository when you open an operator and draws them on your device.</p>
     <p class="foot-small" data-i18n="disc.p4">Fonts: Saira Condensed and Roboto, both under the SIL Open Font License 1.1 and served from this site. All third-party licences are on the licences page.</p>
     </div>
     <nav class="foot-links">
@@ -115,6 +124,10 @@
       <a id="foot-weapons" class="foot-link" href="https://github.com/N0tLuk3/Siege-Weapons" target="_blank" rel="noopener">
         <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
         <span>Weapon Repo</span>
+      </a>
+      <a id="foot-operators" class="foot-link" href="https://github.com/N0tLuk3/Siege-Operator" target="_blank" rel="noopener">
+        <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>
+        <span>Operator Repo</span>
       </a>
     </nav>
   </div>

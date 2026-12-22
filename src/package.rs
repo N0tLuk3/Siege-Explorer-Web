@@ -72,7 +72,8 @@ pub struct Scene {
     pub groups: Vec<Group>,
 }
 
-/// calls `f(kind, id, unpacked bytes)` for every entry of one part file, one at a time
+/// calls `f(kind, id, unpacked bytes)` for every entry of one part file, one at a time (in the browser web/load-worker.js splits the files)
+#[cfg(test)]
 pub fn for_each_entry(b: &[u8], mut f: impl FnMut(u32, u64, Vec<u8>)) -> Result<(), String> {
     if b.len() < 4 || &b[..4] != b"R6P1" { return Err("not a map part file (R6P1 header missing)".into()); }
     let mut p = 4;
@@ -85,9 +86,7 @@ pub fn for_each_entry(b: &[u8], mut f: impl FnMut(u32, u64, Vec<u8>)) -> Result<
         if p + st > b.len() { return Err("part file cut short".into()); }
         let s = &b[p..p + st];
         p += st;
-        let data = if st < raw {
-            miniz_oxide::inflate::decompress_to_vec_with_limit(s, raw).map_err(|e| format!("inflate: {e:?}"))?
-        } else { s.to_vec() };
+        let data = crate::unpack::inflate(s, raw)?;
         f(kind, id, data);
     }
     Ok(())

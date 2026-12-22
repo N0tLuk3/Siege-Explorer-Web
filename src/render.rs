@@ -10,6 +10,8 @@ pub const MSAA: u32 = 4;
 pub const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 pub const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 pub const SHADOW_SIZE: u32 = 4096;
+/// strength of the darkening toward the corners
+const VIGNETTE: f32 = 0.35;
 /// top-down height map that tells covered (indoor) from open places
 pub const COVER_SIZE: u32 = 2048;
 
@@ -28,6 +30,7 @@ pub struct Globals {
     pub ground: [f32; 4],
     pub opts: [f32; 4],
     pub indoor: [f32; 4],
+    pub screen: [f32; 4],
 }
 
 #[repr(C)]
@@ -37,6 +40,21 @@ struct MatU { base: [f32; 4], flags: [u32; 4], c0: [f32; 4], c1: [f32; 4], c2: [
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Inst { r0: [f32; 4], r1: [f32; 4], r2: [f32; 4], tint: [f32; 4] }
+
+impl Inst {
+    /// the same placement for positions stored as (p - off) / scale
+    fn boxed(&self, off: Vec3, scale: f32) -> Inst {
+        let f = |r: [f32; 4]| [r[0] * scale, r[1] * scale, r[2] * scale, r[0] * off.x + r[1] * off.y + r[2] * off.z + r[3]];
+        Inst { r0: f(self.r0), r1: f(self.r1), r2: f(self.r2), tint: self.tint }
+    }
+}
+
+/// positions and triangles of one surface, kept for picking: 16 bits per axis inside its box
+struct CpuSurf { lo: Vec3, hi: Vec3, scale: f32, pos: Vec<[u16; 3]>, idx: Vec<u16> }
+
+impl CpuSurf {
+    fn at(&self, i: u16) -> Vec3 { let p = self.pos[i as usize]; self.lo + Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32) * (self.scale / 65535.0) }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Kind { Opaque = 0, Cutout = 1, Blend = 2, Helper = 3 }
@@ -61,7 +79,20 @@ pub struct DrawItem {
 #[derive(Clone, Debug)]
 pub struct Hit { pub dist: f32, pub point: Vec3, pub mesh: u32, pub surf: u32, pub mat: u32, pub inst: u32 }
 
+/// Textures and buffers of one map. In the browser a dropped handle keeps its graphics memory until
+/// the garbage collector runs, which is too late on a phone that opens a second map: freed at once here.
+#[derive(Default)]
+struct GpuMem { textures: Vec<wgpu::Texture>, buffers: Vec<wgpu::Buffer> }
+
+impl Drop for GpuMem {
+    fn drop(&mut self) {
+        for t in &self.textures { t.destroy(); }
+        for b in &self.buffers { b.destroy(); }
+    }
+}
+
 pub struct GpuScene {
+    _mem: GpuMem,
     arenas: Vec<(wgpu::Buffer, wgpu::Buffer)>,
     inst: wgpu::Buffer,
     mats: Vec<wgpu::BindGroup>,
@@ -71,7 +102,7 @@ pub struct GpuScene {
     pub home: Option<(Vec3, f32, f32)>,
     pub gpu_bytes: u64,
     /// positions and triangles of every surface, kept for picking
-    cpu: Vec<Vec<(Vec<Vec3>, Vec<u16>)>>,
+    cpu: Vec<Vec<CpuSurf>>,
     cpu_inst: Vec<Inst>,
     pub info: Scene,
     /// opaque and cut-out surfaces recorded once as render bundles (made at the first frame)
@@ -89,7 +120,7 @@ const CHUNK_CELL: f32 = 32.0;
 /// small things far away
 fn size_class(r: f32) -> u8 { if r < 0.25 { 0 } else if r < 1.0 { 1 } else if r < 4.0 { 2 } else if r < 16.0 { 3 } else { 4 } }
 
-fn build_chunks(device: &wgpu::Device, sc: &GpuScene, globals_bg: &wgpu::BindGroup, p_opaque: &wgpu::RenderPipeline, p_cutout: &wgpu::RenderPipeline) -> Vec<Chunk> {
+fn build_chunks(device: &wgpu::Device, colour: wgpu::TextureFormat, sc: &GpuScene, globals_bg: &wgpu::BindGroup, p_opaque: &wgpu::RenderPipeline, p_cutout: &wgpu::RenderPipeline) -> Vec<Chunk> {
     let mut groups: std::collections::BTreeMap<(i32, i32, u8), Vec<usize>> = Default::default();
     for (i, it) in sc.items.iter().enumerate() {
         if it.kind != Kind::Opaque && it.kind != Kind::Cutout { continue; }
@@ -98,7 +129,7 @@ fn build_chunks(device: &wgpu::Device, sc: &GpuScene, globals_bg: &wgpu::BindGro
         groups.entry(((c.x / CHUNK_CELL).floor() as i32, (c.y / CHUNK_CELL).floor() as i32, size_class(r))).or_default().push(i);
     }
     let desc = wgpu::RenderBundleEncoderDescriptor {
-        label: Some("chunk"), color_formats: &[Some(HDR)],
+        label: Some("chunk"), color_formats: &[Some(colour)],
         depth_stencil: Some(wgpu::RenderBundleDepthStencil { format: DEPTH, depth_read_only: false, stencil_read_only: true }),
         sample_count: MSAA, multiview: None,
     };
@@ -169,13 +200,9 @@ impl GpuScene {
         let (mn, mx) = self.bounds;
         let (nx, ny) = (((mx.x - mn.x) / CELL).ceil().max(1.0) as usize, ((mx.y - mn.y) / CELL).ceil().max(1.0) as usize);
         let mut grid = vec![0f32; nx * ny];
-        // local box of every surface once
-        let boxes: Vec<Vec<(Vec3, Vec3)>> = self.cpu.iter().map(|m| m.iter().map(|(p, _)| {
-            p.iter().fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), v| (a.min(*v), b.max(*v)))
-        }).collect()).collect();
         for it in &self.items {
             if it.kind == Kind::Helper || it.kind == Kind::Blend { continue; }
-            let Some(&(lo, hi)) = boxes.get(it.mesh as usize).and_then(|m| m.get(it.surf as usize)) else { continue };
+            let Some((lo, hi)) = self.cpu.get(it.mesh as usize).and_then(|m| m.get(it.surf as usize)).map(|s| (s.lo, s.hi)) else { continue };
             if lo.x > hi.x { continue; }
             for k in it.inst_first..it.inst_first + it.inst_count {
                 let x = &self.cpu_inst[k as usize];
@@ -267,15 +294,15 @@ impl GpuScene {
             let tmin = t1.min(t2).max_element();
             let tmax = t1.max(t2).min_element();
             if tmax < tmin.max(0.0) || best.as_ref().map_or(false, |b| tmin > b.dist) { continue; }
-            let Some((pos, idx)) = self.cpu.get(it.mesh as usize).and_then(|m| m.get(it.surf as usize)) else { continue };
+            let Some(su) = self.cpu.get(it.mesh as usize).and_then(|m| m.get(it.surf as usize)) else { continue };
             for k in it.inst_first..it.inst_first + it.inst_count {
                 let x = &self.cpu_inst[k as usize];
                 let m = Mat4::from_cols(Vec4::new(x.r0[0], x.r1[0], x.r2[0], 0.0), Vec4::new(x.r0[1], x.r1[1], x.r2[1], 0.0), Vec4::new(x.r0[2], x.r1[2], x.r2[2], 0.0), Vec4::new(x.r0[3], x.r1[3], x.r2[3], 1.0));
                 let mi = m.inverse();
                 let lo = mi.transform_point3(o);
                 let ld = mi.transform_vector3(d);
-                for t in idx.chunks_exact(3) {
-                    let (a, b, c) = (pos[t[0] as usize], pos[t[1] as usize], pos[t[2] as usize]);
+                for t in su.idx.chunks_exact(3) {
+                    let (a, b, c) = (su.at(t[0]), su.at(t[1]), su.at(t[2]));
                     let (e1, e2) = (b - a, c - a);
                     let p = ld.cross(e2);
                     let det = e1.dot(p);
@@ -334,7 +361,8 @@ pub struct Layouts {
     pub dummy_black: wgpu::TextureView,
 }
 
-struct Targets { size: [u32; 2], msaa: wgpu::TextureView, depth: wgpu::TextureView, resolved: wgpu::TextureView, post_bg: wgpu::BindGroup }
+/// `hdr`: the resolved HDR picture and its bind group; phones draw straight into the page's picture
+struct Targets { size: [u32; 2], _mem: GpuMem, msaa: wgpu::TextureView, depth: wgpu::TextureView, hdr: Option<(wgpu::TextureView, wgpu::BindGroup)> }
 
 pub struct Viewer3D {
     pub layouts: Arc<Layouts>,
@@ -361,6 +389,10 @@ pub struct Viewer3D {
     targets: Option<Targets>,
     pub scene: Option<GpuScene>,
     pub shadow_key: Option<[i32; 3]>,
+    shadow_size: u32,
+    /// what the scene is drawn into: HDR, on phones the format of the page's picture
+    colour: wgpu::TextureFormat,
+    lite: bool,
     pub stats: Stats,
     encode_srgb: bool,
 }
@@ -392,19 +424,46 @@ fn one_pixel(device: &wgpu::Device, queue: &wgpu::Queue, rgba: [u8; 4], srgb: bo
     t.create_view(&Default::default())
 }
 
-fn vertex_layouts() -> [wgpu::VertexBufferLayout<'static>; 2] {
+/// scene.wgsl without the lines of the other kind of device
+fn scene_source(lite: bool) -> String {
+    let mut s = include_str!("tone.wgsl").to_string();
+    let mut on = true;
+    for l in include_str!("scene.wgsl").lines() {
+        match l.trim() {
+            "//#lite" => on = lite,
+            "//#full" => on = !lite,
+            "//#end" => on = true,
+            _ => if on { s.push_str(l); s.push('\n'); }
+        }
+    }
+    s
+}
+
+/// bytes per vertex on phones (pack_vertex)
+const LITE_VERTEX_BYTES: usize = 16;
+
+fn vertex_layouts(lite: bool) -> [wgpu::VertexBufferLayout<'static>; 2] {
+    const L: [wgpu::VertexAttribute; 3] = wgpu::vertex_attr_array![0 => Unorm16x4, 1 => Snorm8x4, 3 => Float16x2];
     const V: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![0 => Float32x3, 1 => Snorm8x4, 2 => Snorm8x4, 3 => Float16x2, 4 => Unorm8x4];
     const I: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![5 => Float32x4, 6 => Float32x4, 7 => Float32x4, 8 => Float32x4];
     [
-        wgpu::VertexBufferLayout { array_stride: crate::package::VERTEX_BYTES as u64, step_mode: wgpu::VertexStepMode::Vertex, attributes: &V },
+        wgpu::VertexBufferLayout {
+            array_stride: if lite { LITE_VERTEX_BYTES } else { crate::package::VERTEX_BYTES } as u64,
+            step_mode: wgpu::VertexStepMode::Vertex, attributes: if lite { &L } else { &V },
+        },
         wgpu::VertexBufferLayout { array_stride: 64, step_mode: wgpu::VertexStepMode::Instance, attributes: &I },
     ]
 }
 
 impl Viewer3D {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat) -> Viewer3D {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scene"), source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()) });
-        let post = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(include_str!("post.wgsl").into()) });
+    /// `lite`: phones and tablets (no HDR picture, smaller shadow maps with 16 bits, small vertices,
+    /// fewer shadow samples, cheaper texture filter)
+    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, target: wgpu::TextureFormat, lite: bool) -> Viewer3D {
+        let (shadow_size, cover_size) = if lite { (SHADOW_SIZE / 2, COVER_SIZE / 2) } else { (SHADOW_SIZE, COVER_SIZE) };
+        let shadow_fmt = if lite { wgpu::TextureFormat::Depth16Unorm } else { DEPTH };
+        let colour = if lite { target } else { HDR };
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("scene"), source: wgpu::ShaderSource::Wgsl(scene_source(lite).into()) });
+        let post = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("post"), source: wgpu::ShaderSource::Wgsl(concat!(include_str!("tone.wgsl"), include_str!("post.wgsl")).into()) });
         let vf = wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT;
         let globals = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("globals"),
@@ -421,7 +480,7 @@ impl Viewer3D {
         let mat = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor { label: Some("material"), entries: &me });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("tex"), address_mode_u: wgpu::AddressMode::Repeat, address_mode_v: wgpu::AddressMode::Repeat, address_mode_w: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp: 16, ..Default::default()
+            mag_filter: wgpu::FilterMode::Linear, min_filter: wgpu::FilterMode::Linear, mipmap_filter: wgpu::MipmapFilterMode::Linear, anisotropy_clamp: if lite { 4 } else { 16 }, ..Default::default()
         });
         let layouts = Arc::new(Layouts {
             dummy_white: one_pixel(device, queue, [255, 255, 255, 255], true),
@@ -430,13 +489,13 @@ impl Viewer3D {
             globals, mat, sampler,
         });
         let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("shadow"), size: wgpu::Extent3d { width: SHADOW_SIZE, height: SHADOW_SIZE, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
-            dimension: wgpu::TextureDimension::D2, format: DEPTH, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
+            label: Some("shadow"), size: wgpu::Extent3d { width: shadow_size, height: shadow_size, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2, format: shadow_fmt, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         });
         let shadow_view = shadow_tex.create_view(&Default::default());
         let cover_view = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("cover"), size: wgpu::Extent3d { width: COVER_SIZE, height: COVER_SIZE, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
-            dimension: wgpu::TextureDimension::D2, format: DEPTH, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
+            label: Some("cover"), size: wgpu::Extent3d { width: cover_size, height: cover_size, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
+            dimension: wgpu::TextureDimension::D2, format: shadow_fmt, usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
         }).create_view(&Default::default());
         let dummy_depth = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("dummy depth"), size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 }, mip_level_count: 1, sample_count: 1,
@@ -462,7 +521,9 @@ impl Viewer3D {
         let shadow_globals_bg = mk_bg(&shadow_globals_buf, &dummy_depth, &dummy_depth);
         let cover_globals_bg = mk_bg(&cover_globals_buf, &dummy_depth, &dummy_depth);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("scene"), bind_group_layouts: &[Some(&layouts.globals), Some(&layouts.mat)], immediate_size: 0 });
-        let vl = vertex_layouts();
+        let vl = vertex_layouts(lite);
+        // the page's picture stays opaque
+        let write_mask = if lite { wgpu::ColorWrites::COLOR } else { wgpu::ColorWrites::ALL };
         let depth_state = |write: bool| Some(wgpu::DepthStencilState {
             format: DEPTH, depth_write_enabled: Some(write), depth_compare: Some(wgpu::CompareFunction::GreaterEqual), stencil: Default::default(), bias: Default::default(),
         });
@@ -472,7 +533,7 @@ impl Viewer3D {
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), compilation_options: Default::default(), buffers: &vl },
             primitive: prim, depth_stencil: depth_state(write),
             multisample: wgpu::MultisampleState { count: MSAA, mask: !0, alpha_to_coverage_enabled: a2c },
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: HDR, blend, write_mask: wgpu::ColorWrites::ALL })] }),
+            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some(fs), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: colour, blend, write_mask })] }),
             multiview_mask: None, cache: None,
         });
         let p_opaque = pipe("fs_opaque", None, true, false);
@@ -486,7 +547,7 @@ impl Viewer3D {
             primitive: Default::default(),
             depth_stencil: Some(wgpu::DepthStencilState { format: DEPTH, depth_write_enabled: Some(false), depth_compare: Some(wgpu::CompareFunction::Always), stencil: Default::default(), bias: Default::default() }),
             multisample: wgpu::MultisampleState { count: MSAA, mask: !0, alpha_to_coverage_enabled: false },
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_sky"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: HDR, blend: None, write_mask: wgpu::ColorWrites::ALL })] }),
+            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_sky"), compilation_options: Default::default(), targets: &[Some(wgpu::ColorTargetState { format: colour, blend: None, write_mask })] }),
             multiview_mask: None, cache: None,
         });
         let shadow_pipe = |fs: Option<&str>| device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -494,7 +555,7 @@ impl Viewer3D {
             vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_shadow"), compilation_options: Default::default(), buffers: &vl },
             primitive: prim,
             depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::LessEqual), stencil: Default::default(),
+                format: shadow_fmt, depth_write_enabled: Some(true), depth_compare: Some(wgpu::CompareFunction::LessEqual), stencil: Default::default(),
                 bias: wgpu::DepthBiasState { constant: 2, slope_scale: 2.0, clamp: 0.0 },
             }),
             multisample: Default::default(),
@@ -520,26 +581,35 @@ impl Viewer3D {
         Viewer3D {
             layouts, globals_buf, globals_bg, shadow_globals_buf, shadow_globals_bg, shadow_view, cover_view, cover_globals_buf, cover_globals_bg, cover_done: false,
             p_opaque, p_cutout, p_blend, p_helper, p_sky, p_shadow, p_shadow_cut, p_post, post_layout, post_buf, post_sampler,
-            targets: None, scene: None, shadow_key: None, stats: Stats::default(), encode_srgb: !target.is_srgb(),
+            targets: None, scene: None, shadow_key: None, shadow_size, colour, lite, stats: Stats::default(), encode_srgb: !target.is_srgb(),
         }
     }
 
     fn ensure_targets(&mut self, device: &wgpu::Device, size: [u32; 2]) {
         if self.targets.as_ref().map(|t| t.size) == Some(size) { return; }
+        self.targets = None; // frees the old size first
         let ext = wgpu::Extent3d { width: size[0].max(1), height: size[1].max(1), depth_or_array_layers: 1 };
-        let mk = |fmt, samples, usage| device.create_texture(&wgpu::TextureDescriptor { label: Some("target"), size: ext, mip_level_count: 1, sample_count: samples, dimension: wgpu::TextureDimension::D2, format: fmt, usage, view_formats: &[] }).create_view(&Default::default());
-        let msaa = mk(HDR, MSAA, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let mut mem = GpuMem::default();
+        let mut mk = |fmt, samples, usage| {
+            let t = device.create_texture(&wgpu::TextureDescriptor { label: Some("target"), size: ext, mip_level_count: 1, sample_count: samples, dimension: wgpu::TextureDimension::D2, format: fmt, usage, view_formats: &[] });
+            mem.textures.push(t.clone());
+            t.create_view(&Default::default())
+        };
+        let msaa = mk(self.colour, MSAA, wgpu::TextureUsages::RENDER_ATTACHMENT);
         let depth = mk(DEPTH, MSAA, wgpu::TextureUsages::RENDER_ATTACHMENT);
-        let resolved = mk(HDR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
-        let post_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("post"), layout: &self.post_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&resolved) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.post_sampler) },
-                wgpu::BindGroupEntry { binding: 2, resource: self.post_buf.as_entire_binding() },
-            ],
+        let hdr = (!self.lite).then(|| {
+            let resolved = mk(HDR, 1, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING);
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("post"), layout: &self.post_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&resolved) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.post_sampler) },
+                    wgpu::BindGroupEntry { binding: 2, resource: self.post_buf.as_entire_binding() },
+                ],
+            });
+            (resolved, bg)
         });
-        self.targets = Some(Targets { size, msaa, depth, resolved, post_bg });
+        self.targets = Some(Targets { size, _mem: mem, msaa, depth, hdr });
     }
 
     fn shadow_matrix(&self, sun: Vec3) -> Mat4 {
@@ -563,8 +633,9 @@ impl Viewer3D {
         proj * view
     }
 
-    /// records the shadow and scene passes; returns the command buffer
-    pub fn record(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, f: &Frame) -> wgpu::CommandBuffer {
+    /// records the shadow and scene passes; returns the command buffer. `out`: the page's picture,
+    /// drawn here on phones, by `paint` on all others
+    pub fn record(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, f: &Frame, out: &wgpu::TextureView) -> wgpu::CommandBuffer {
         self.ensure_targets(device, f.size);
         let sun = f.sun_dir.normalize();
         let shadow_mat = self.shadow_matrix(sun);
@@ -585,8 +656,9 @@ impl Viewer3D {
             sky_top: [sky_top.x, sky_top.y, sky_top.z, f.cam_light],
             sky_hor: [sky_hor.x, sky_hor.y, sky_hor.z, f.ambient],
             ground: [0.32, 0.30, 0.27, f.fog],
-            opts: [f.view_mode as f32, f.normal_strength, if f.show_helpers { 1.0 } else { 0.0 }, 1.0 / SHADOW_SIZE as f32],
+            opts: [f.view_mode as f32, f.normal_strength, if f.show_helpers { 1.0 } else { 0.0 }, 1.0 / self.shadow_size as f32],
             indoor: [0.58, 0.53, 0.47, f.indoor],
+            screen: [f.size[0] as f32, f.size[1] as f32, VIGNETTE, if self.encode_srgb { 1.0 } else { 0.0 }],
         };
         queue.write_buffer(&self.globals_buf, 0, bytemuck::bytes_of(&g));
         let mut gs = g;
@@ -595,7 +667,7 @@ impl Viewer3D {
         let mut gc = g;
         gc.shadow_mat = gc.cover_mat;
         queue.write_buffer(&self.cover_globals_buf, 0, bytemuck::bytes_of(&gc));
-        let post = [f.exposure, if self.encode_srgb { 1.0 } else { 0.0 }, 0.35, 0.0f32];
+        let post = [f.exposure, if self.encode_srgb { 1.0 } else { 0.0 }, VIGNETTE, 0.0f32];
         queue.write_buffer(&self.post_buf, 0, bytemuck::cast_slice(&post));
         let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("map") });
 
@@ -655,14 +727,14 @@ impl Viewer3D {
         if self.scene.is_none() { self.shadow_key = None; self.cover_done = false; }
 
         if let Some(sc) = self.scene.as_mut() {
-            if sc.chunks.is_none() { sc.chunks = Some(build_chunks(device, sc, &self.globals_bg, &self.p_opaque, &self.p_cutout)); }
+            if sc.chunks.is_none() { sc.chunks = Some(build_chunks(device, self.colour, sc, &self.globals_bg, &self.p_opaque, &self.p_cutout)); }
         }
         let t = self.targets.as_ref().unwrap();
         {
             let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("scene"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &t.msaa, depth_slice: None, resolve_target: Some(&t.resolved),
+                    view: &t.msaa, depth_slice: None, resolve_target: Some(t.hdr.as_ref().map_or(out, |h| &h.0)),
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Discard },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment { view: &t.depth, depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Discard }), stencil_ops: None }),
@@ -736,9 +808,9 @@ impl Viewer3D {
     }
 
     pub fn paint(&self, rp: &mut wgpu::RenderPass<'_>) {
-        if let Some(t) = &self.targets {
+        if let Some((_, bg)) = self.targets.as_ref().and_then(|t| t.hdr.as_ref()) {
             rp.set_pipeline(&self.p_post);
-            rp.set_bind_group(0, &t.post_bg, &[]);
+            rp.set_bind_group(0, bg, &[]);
             rp.draw(0..3, 0..1);
         }
     }
@@ -773,95 +845,264 @@ pub fn wgpu_format(pf: u32, srgb: bool) -> wgpu::TextureFormat {
     }
 }
 
-struct MeshSurf { slot: u32, verts: u32, idx: Vec<u16>, vbytes: Vec<u8>, min: Vec3, max: Vec3 }
-
-fn decode_mesh(b: &[u8]) -> Vec<MeshSurf> {
-    let rd = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
-    let rf = |o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
-    let mut out = vec![];
-    if b.len() < 4 { return out; }
-    let n = rd(0) as usize;
-    let mut p = 4;
-    for _ in 0..n {
-        if p + 36 > b.len() { break; }
-        let (slot, nv, ni) = (rd(p), rd(p + 4) as usize, rd(p + 8) as usize);
-        let min = Vec3::new(rf(p + 12), rf(p + 16), rf(p + 20));
-        let max = Vec3::new(rf(p + 24), rf(p + 28), rf(p + 32));
-        p += 36;
-        let vl = nv * crate::package::VERTEX_BYTES;
-        if p + vl + ni * 2 > b.len() { break; }
-        let vbytes = b[p..p + vl].to_vec();
-        p += vl;
-        let idx: Vec<u16> = b[p..p + ni * 2].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        p += ni * 2;
-        if ni % 2 == 1 { p += 2; }
-        out.push(MeshSurf { slot, verts: nv as u32, idx, vbytes, min, max });
+fn etc_format(e: crate::etc::Etc, srgb: bool) -> wgpu::TextureFormat {
+    use crate::etc::Etc;
+    use wgpu::TextureFormat as F;
+    match e {
+        Etc::Rgb => if srgb { F::Etc2Rgb8UnormSrgb } else { F::Etc2Rgb8Unorm },
+        Etc::Rgba => if srgb { F::Etc2Rgba8UnormSrgb } else { F::Etc2Rgba8Unorm },
+        Etc::R => F::EacR11Unorm,
+        Etc::Rg => F::EacRg11Unorm,
     }
-    out
+}
+
+/// one surface of a mesh: where it lies in the geometry buffers, and its shape for picking
+struct Surf {
+    slot: u32, arena: u32, first_index: u32, base_vertex: i32, min: Vec3, max: Vec3, cpu: CpuSurf,
+    /// triangle area in m², and metres per repeat of the texture (0: not known)
+    area: f32, repeat: f32,
+}
+
+fn f16(h: u16) -> f32 {
+    let (s, e, m) = ((h >> 15) as u32, (h >> 10 & 31) as u32, (h & 1023) as u32);
+    if e == 0 { return (m as f32 / 16_777_216.0) * if s == 1 { -1.0 } else { 1.0 }; }
+    f32::from_bits(s << 31 | (if e == 31 { 255 } else { e + 112 }) << 23 | m << 13)
+}
+
+/// unit vector in two bytes: folded onto an octahedron
+fn oct(v: [u8; 4]) -> [u8; 2] {
+    let v = Vec3::new(v[0] as i8 as f32, v[1] as i8 as f32, v[2] as i8 as f32);
+    let n = v / (v.x.abs() + v.y.abs() + v.z.abs()).max(1e-6);
+    let sign = |a: f32| if a >= 0.0 { 1.0 } else { -1.0 };
+    let (x, y) = if n.z < 0.0 { ((1.0 - n.y.abs()) * sign(n.x), (1.0 - n.x.abs()) * sign(n.y)) } else { (n.x, n.y) };
+    [(x * 127.0).round() as i8 as u8, (y * 127.0).round() as i8 as u8]
+}
+
+/// a vertex of the package (28 bytes) as scene.wgsl reads it on phones; of the colour only alpha is used
+fn pack_vertex(v: &[u8], pos: [u16; 3], out: &mut Vec<u8>) {
+    let w = (v[27] as u32 * 32767 / 255) as u16 | if (v[19] as i8) < 0 { 0x8000 } else { 0 };
+    for p in [pos[0], pos[1], pos[2], w] { out.extend(p.to_le_bytes()); }
+    out.extend(oct(v[12..16].try_into().unwrap()));
+    out.extend(oct(v[16..20].try_into().unwrap()));
+    out.extend(&v[20..24]);
 }
 
 pub struct LoadResult { pub scene: GpuScene, pub manifest: Manifest, pub missing_textures: usize }
 
-/// Builds a scene part by part as the browser hands the files over. Textures go to the GPU as
-/// soon as their part arrives, so only geometry is held until `finish` (keeps wasm memory low).
+/// texture slots the shader reads
+const DRAWN_SLOTS: [u32; 9] = [0, 1, 2, 5, 6, 7, 10, 11, 12];
+/// `texture_plan`: this texture is not needed at all
+const NOT_NEEDED: u8 = 255;
+
+/// Builds a scene entry by entry, in any order, as the web workers hand them over. Textures and
+/// geometry go to the GPU as they arrive (keeps wasm memory low).
 pub struct Loader {
     scene: Option<Scene>,
-    meshes: Vec<(u64, Vec<u8>)>,
+    /// per mesh id
+    meshes: Vec<Vec<Surf>>,
     xf: Vec<(u64, Vec<u8>)>,
     early_tex: Vec<(u64, Vec<u8>)>,
+    lite: bool,
+    /// per texture: whether a material reads it
+    used: Vec<bool>,
+    mem: GpuMem,
+    arenas: Vec<(wgpu::Buffer, wgpu::Buffer)>,
+    vb: Vec<u8>,
+    ib: Vec<u16>,
     views: Vec<Option<wgpu::TextureView>>,
     gpu_bytes: u64,
     missing: usize,
 }
 
-impl Default for Loader { fn default() -> Self { Loader::new() } }
+/// how many of the largest mip levels to leave out, so that the longer side still has about `need`
+/// pixels. Block formats need sides that divide by 4, so a level that does not is never the first.
+fn levels_to_skip(t: &crate::package::TexInfo, need: f32) -> u32 {
+    let side = |k: u32| (t.w >> k).max(t.h >> k);
+    let fits = |k: u32| k < t.mips && side(k) >= 32 && (t.w >> k) % 4 == 0 && (t.h >> k) % 4 == 0 && (t.w >> k).min(t.h >> k) > 0;
+    let mut k = 0;
+    while fits(k + 1) && side(k + 1) as f32 >= need * 0.75 { k += 1; }
+    k
+}
 
 impl Loader {
-    pub fn new() -> Loader {
-        Loader { scene: None, meshes: vec![], xf: vec![], early_tex: vec![], views: vec![], gpu_bytes: 0, missing: 0 }
+    pub fn new(lite: bool) -> Loader {
+        Loader { scene: None, meshes: vec![], xf: vec![], early_tex: vec![], lite, used: vec![], mem: GpuMem::default(), arenas: vec![], vb: vec![], ib: vec![], views: vec![], gpu_bytes: 0, missing: 0 }
     }
 
-    /// one `.r6p` part file
-    pub fn add_part(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, bytes: &[u8]) -> Result<(), String> {
-        let mut err: Option<String> = None;
-        for_each_entry(bytes, |kind, id, d| {
-            if err.is_some() { return; }
-            match kind {
-                E_SCENE => match serde_json::from_slice::<Scene>(&d) {
-                    Ok(s) => {
-                        self.views = (0..s.textures.len()).map(|_| None).collect();
-                        self.scene = Some(s);
-                        for (id, d) in std::mem::take(&mut self.early_tex) { self.upload_tex(device, queue, id, &d); }
-                    }
-                    Err(e) => err = Some(format!("scene: {e}")),
-                },
-                E_MESH => self.meshes.push((id, d)),
-                E_TEX => if self.scene.is_some() { self.upload_tex(device, queue, id, &d) } else { self.early_tex.push((id, d)) },
-                E_XFORM => self.xf.push((id, d)),
-                _ => {}
+    /// one entry of a part file, unpacked by a worker (unpack.rs)
+    pub fn add_entry(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, kind: u32, id: u64, d: &[u8]) -> Result<(), String> {
+        match kind {
+            E_SCENE => {
+                let s: Scene = serde_json::from_slice(d).map_err(|e| format!("scene: {e}"))?;
+                self.views = (0..s.textures.len()).map(|_| None).collect();
+                self.used = vec![false; s.textures.len()];
+                // phones do without the fine second normal map
+                let drawn = |slot: &u32| DRAWN_SLOTS.contains(slot) && !(self.lite && *slot == 5);
+                for (slot, t) in s.materials.iter().flat_map(|m| &m.slots) {
+                    if drawn(slot) { if let Some(u) = self.used.get_mut(*t as usize) { *u = true; } }
+                }
+                self.scene = Some(s);
+                for (id, d) in std::mem::take(&mut self.early_tex) { self.upload_tex(device, queue, id, &d); }
             }
-        })?;
-        match err { Some(e) => Err(e), None => Ok(()) }
+            E_MESH => self.add_mesh(device, queue, id as usize, d),
+            E_TEX => if self.scene.is_some() { self.upload_tex(device, queue, id, d) } else { self.early_tex.push((id, d.to_vec())) },
+            E_XFORM => self.xf.push((id, d.to_vec())),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// 12 numbers per placed object
+    fn placements(&mut self) -> Vec<f32> {
+        self.xf.sort_by_key(|x| x.0);
+        let mut left: Vec<u8> = vec![]; // a number may be split between two entries
+        let mut out = Vec::with_capacity(self.xf.iter().map(|x| x.1.len()).sum::<usize>() / 4);
+        for (_, b) in &self.xf {
+            left.extend_from_slice(b);
+            let n = left.len() / 4 * 4;
+            out.extend(left[..n].chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])));
+            left.drain(..n);
+        }
+        out
+    }
+
+    fn add_mesh(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, id: usize, b: &[u8]) {
+        use crate::package::VERTEX_BYTES;
+        if b.len() < 4 || id > 1 << 20 { return; }
+        let rd = |o: usize| u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+        let rf = |o: usize| f32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+        // smaller buffers on phones: each one waits in memory until it is full
+        let arena_max = if self.lite { 8 << 20 } else { 192 << 20 };
+        let stride = if self.lite { LITE_VERTEX_BYTES } else { VERTEX_BYTES };
+        let mut out = vec![];
+        let mut p = 4;
+        for _ in 0..rd(0) {
+            if p + 36 > b.len() { break; }
+            let (slot, nv, ni) = (rd(p), rd(p + 4) as usize, rd(p + 8) as usize);
+            let min = Vec3::new(rf(p + 12), rf(p + 16), rf(p + 20));
+            let max = Vec3::new(rf(p + 24), rf(p + 28), rf(p + 32));
+            p += 36;
+            let vl = nv * VERTEX_BYTES;
+            if p + vl + ni * 2 > b.len() { break; }
+            let verts = &b[p..p + vl];
+            p += vl;
+            let idx: Vec<u16> = b[p..p + ni * 2].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            p += ni * 2;
+            if ni % 2 == 1 { p += 2; }
+
+            let at = |i: usize| { let o = i * VERTEX_BYTES; let f = |k: usize| f32::from_le_bytes(verts[o + k..o + k + 4].try_into().unwrap()); Vec3::new(f(0), f(4), f(8)) };
+            let (lo, hi) = (0..nv).fold((Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)), |(a, b), i| (a.min(at(i)), b.max(at(i))));
+            let scale = if nv > 0 { (hi - lo).max_element().max(1e-6) } else { 1.0 };
+            let pos: Vec<[u16; 3]> = (0..nv).map(|i| { let q = (at(i) - lo) * (65535.0 / scale) + 0.5; [q.x as u16, q.y as u16, q.z as u16] }).collect();
+
+            // how large the texture lies on the surface
+            let (mut area, mut uv_area) = (0f32, 0f32);
+            if self.lite {
+                let uv = |i: usize| { let v = &verts[i * VERTEX_BYTES + 20..]; glam::Vec2::new(f16(u16::from_le_bytes([v[0], v[1]])), f16(u16::from_le_bytes([v[2], v[3]]))) };
+                for t in idx.chunks_exact(3) {
+                    let [a, b, c] = [t[0] as usize, t[1] as usize, t[2] as usize];
+                    if a.max(b).max(c) >= nv { continue; }
+                    area += (at(b) - at(a)).cross(at(c) - at(a)).length() * 0.5;
+                    uv_area += (uv(b) - uv(a)).perp_dot(uv(c) - uv(a)).abs() * 0.5;
+                }
+            }
+            let repeat = if uv_area > 1e-5 && uv_area.is_finite() { (area / uv_area).sqrt() } else { 0.0 };
+
+            if self.vb.len() + nv * stride > arena_max { self.flush_geo(device, queue); }
+            out.push(Surf {
+                slot, arena: self.arenas.len() as u32, first_index: self.ib.len() as u32, base_vertex: (self.vb.len() / stride) as i32, min, max, area, repeat,
+                cpu: CpuSurf { lo, hi, scale, pos, idx },
+            });
+            let cpu = &out.last().unwrap().cpu;
+            if self.lite { for (v, q) in verts.chunks_exact(VERTEX_BYTES).zip(&cpu.pos) { pack_vertex(v, *q, &mut self.vb); } } else { self.vb.extend_from_slice(verts); }
+            self.ib.extend_from_slice(&cpu.idx);
+        }
+        if self.meshes.len() <= id { self.meshes.resize_with(id + 1, Vec::new); }
+        self.meshes[id] = out;
+    }
+
+    /// the collected geometry becomes one pair of buffers on the graphics card
+    fn flush_geo(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if self.vb.is_empty() || self.ib.is_empty() { return; }
+        if self.ib.len() % 2 == 1 { self.ib.push(0); }
+        let mk = |label, bytes: &[u8], usage| {
+            let b = device.create_buffer(&wgpu::BufferDescriptor { label: Some(label), size: bytes.len() as u64, usage: usage | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
+            queue.write_buffer(&b, 0, bytes);
+            b
+        };
+        let v = mk("vertices", &self.vb, wgpu::BufferUsages::VERTEX);
+        let i = mk("indices", bytemuck::cast_slice(&self.ib), wgpu::BufferUsages::INDEX);
+        self.gpu_bytes += self.vb.len() as u64 + self.ib.len() as u64 * 2;
+        self.mem.buffers.extend([v.clone(), i.clone()]);
+        self.arenas.push((v, i));
+        self.vb.clear();
+        self.ib.clear();
+    }
+
+    /// Phones and tablets, once scene and geometry are in: per texture how many of its largest mip
+    /// levels to leave out (NOT_NEEDED: all of it), so that the textures together stay below `budget`
+    /// bytes. All textures get about the same number of pixels per metre of surface: a picture on a
+    /// mug shrinks a lot, one stretched over a wall keeps its size.
+    pub fn texture_plan(&mut self, budget: u64) -> Vec<u8> {
+        let xfs = self.placements();
+        let Some(s) = &self.scene else { return vec![] };
+        // metres per repeat for every texture, averaged over the surfaces it lies on
+        let mut sum = vec![(0f64, 0f64); s.textures.len()];
+        for g in &s.groups {
+            let Some(ms) = self.meshes.get(g.mesh as usize) else { continue };
+            // placed copies: their areas grow with scale², area × metres per repeat with scale³
+            let (mut s2, mut s3) = (0f32, 0f32);
+            for x in xfs.chunks_exact(12).skip(g.first as usize).take(g.count as usize) {
+                let det = Vec3::new(x[0], x[1], x[2]).dot(Vec3::new(x[3], x[4], x[5]).cross(Vec3::new(x[6], x[7], x[8]))).abs();
+                s2 += det.cbrt().powi(2);
+                s3 += det;
+            }
+            for su in ms {
+                let Some(mi) = g.mats.get(su.slot as usize).and_then(|m| s.materials.get(*m as usize)) else { continue };
+                if su.repeat <= 0.0 { continue; }
+                for (slot, t) in &mi.slots {
+                    if let Some(e) = sum.get_mut(*t as usize) {
+                        // normals and surface values are seen less than colours
+                        let w = if matches!(slot, 0 | 10) { 1.0 } else { 0.5 };
+                        e.0 += (su.area * s3 * su.repeat) as f64 * w;
+                        e.1 += (su.area * s2) as f64;
+                    }
+                }
+            }
+        }
+        let plan = |px_per_m: f32| -> Vec<u32> { s.textures.iter().zip(&sum).map(|(t, e)| levels_to_skip(t, if e.1 > 0.0 { (e.0 / e.1) as f32 * px_per_m } else { 0.0 })).collect() };
+        // the smaller mip levels add a third
+        let bytes = |p: &[u32]| s.textures.iter().zip(p).zip(&self.used).filter(|x| *x.1).map(|((t, k), _)| crate::package::mip_bytes(t.w >> k, t.h >> k, t.pf) as u64 * 4 / 3).sum::<u64>();
+        // the most pixels per metre that fit
+        let (mut lo, mut hi) = (1f32, 8192f32);
+        for _ in 0..20 {
+            let mid = (lo * hi).sqrt();
+            if bytes(&plan(mid)) <= budget { lo = mid } else { hi = mid }
+        }
+        plan(lo).into_iter().zip(&self.used).map(|(k, u)| if *u { k as u8 } else { NOT_NEEDED }).collect()
     }
 
     fn upload_tex(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, id: u64, d: &[u8]) {
         let Some(ti) = self.scene.as_ref().and_then(|s| s.textures.get(id as usize)) else { return };
-        if d.len() < 16 { return; }
+        if d.len() < 16 || !self.used[id as usize] { return; }
         let rd = |o: usize| u32::from_le_bytes(d[o..o + 4].try_into().unwrap());
-        let (pf, w, h, mips) = (rd(0), rd(4), rd(8), rd(12));
-        let fmt = wgpu_format(pf, ti.srgb);
+        let (pf, w, h, mips) = (rd(0) & 255, rd(4), rd(8), rd(12));
+        // converted by the worker, else as in the package
+        let (fmt, block) = match crate::etc::Etc::from_code(rd(0) >> 8) {
+            Some(e) => (etc_format(e, ti.srgb), e.block_bytes()),
+            None => (wgpu_format(pf, ti.srgb), crate::package::pf_sizes(pf).0),
+        };
+        let d = &d[16..];
         let (bw, bh) = fmt.block_dimensions();
-        if w % bw != 0 || h % bh != 0 { self.missing += 1; return; }
-        // block-compressed formats need the BC feature; without it the texture is left out
-        if fmt.is_compressed() && !device.features().contains(wgpu::Features::TEXTURE_COMPRESSION_BC) { self.missing += 1; return; }
+        if w % bw != 0 || h % bh != 0 || d.is_empty() || !device.features().contains(fmt.required_features()) { self.missing += 1; return; }
         let t = device.create_texture(&wgpu::TextureDescriptor {
             label: None, size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 }, mip_level_count: mips, sample_count: 1,
             dimension: wgpu::TextureDimension::D2, format: fmt, usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, view_formats: &[],
         });
-        let mut off = 16usize;
+        let mut off = 0usize;
         for lv in 0..mips {
             let (lw, lh) = ((w >> lv).max(1), (h >> lv).max(1));
-            let sz = crate::package::mip_bytes(lw, lh, pf);
+            let sz = if block > 0 { lw.div_ceil(4) as usize * lh.div_ceil(4) as usize * block } else { crate::package::mip_bytes(lw, lh, pf) };
             if off + sz > d.len() { break; }
             let (bx, by) = (lw.div_ceil(bw), lh.div_ceil(bh));
             let bpr = (sz as u32) / by;
@@ -874,18 +1115,17 @@ impl Loader {
         }
         self.gpu_bytes += d.len() as u64;
         self.views[id as usize] = Some(t.create_view(&Default::default()));
+        self.mem.textures.push(t);
     }
 
-    /// materials, geometry arenas and draw items, once every part was added
-    pub fn finish(self, device: &wgpu::Device, lay: &Layouts, mut man: Manifest) -> Result<LoadResult, String> {
+    /// materials and draw items, once every part was added
+    pub fn finish(mut self, device: &wgpu::Device, queue: &wgpu::Queue, lay: &Layouts, mut man: Manifest) -> Result<LoadResult, String> {
         man.name = crate::names::map_name(&man.key);
         if man.version.is_empty() { man.version = "Y11S3".into(); }
-        let Loader { scene, meshes, mut xf, views, mut gpu_bytes, missing, .. } = self;
+        self.flush_geo(device, queue);
+        let xfs = self.placements();
+        let Loader { scene, meshes, arenas, views, mut gpu_bytes, missing, mut mem, lite, .. } = self;
         let scene = scene.ok_or("scene part missing (scene_00.r6p)")?;
-        xf.sort_by_key(|x| x.0);
-        let xfb: Vec<u8> = xf.into_iter().flat_map(|x| x.1).collect();
-        let xfs: Vec<f32> = xfb.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-        drop(xfb);
     
         // materials
         // wave textures of water materials (normal map only); other materials with the same normal map
@@ -944,44 +1184,16 @@ impl Loader {
             (bg, kind, water)
         }).collect();
     
-        // geometry into large shared buffers (arenas of up to 192 MB)
-        let mut mesh_surfs: Vec<Vec<MeshSurf>> = (0..scene.mesh_uids.len()).map(|_| vec![]).collect();
-        let decoded: Vec<(u64, Vec<MeshSurf>)> = meshes.iter().map(|(id, d)| (*id, decode_mesh(d))).collect();
-        drop(meshes);
-        for (id, s) in decoded { if let Some(x) = mesh_surfs.get_mut(id as usize) { *x = s; } }
-        // where each surface lies: (arena, first index, base vertex)
-        let mut place: Vec<Vec<(u32, u32, i32)>> = vec![];
-        let mut arenas = vec![];
-        let (mut vb, mut ib): (Vec<u8>, Vec<u16>) = (vec![], vec![]);
-        let flush = |vb: &mut Vec<u8>, ib: &mut Vec<u16>, arenas: &mut Vec<(wgpu::Buffer, wgpu::Buffer)>| {
-            if ib.len() % 2 == 1 { ib.push(0); }
-            let v = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("vertices"), contents: vb, usage: wgpu::BufferUsages::VERTEX });
-            let i = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("indices"), contents: bytemuck::cast_slice(ib), usage: wgpu::BufferUsages::INDEX });
-            arenas.push((v, i));
-            vb.clear();
-            ib.clear();
-        };
-        for ms in &mesh_surfs {
-            let mut pl = vec![];
-            for s in ms {
-                if vb.len() + s.vbytes.len() > 192 << 20 { gpu_bytes += vb.len() as u64 + ib.len() as u64 * 2; flush(&mut vb, &mut ib, &mut arenas); }
-                pl.push((arenas.len() as u32, ib.len() as u32, (vb.len() / crate::package::VERTEX_BYTES) as i32));
-                vb.extend_from_slice(&s.vbytes);
-                ib.extend_from_slice(&s.idx);
-            }
-            place.push(pl);
-        }
-        if !vb.is_empty() { gpu_bytes += vb.len() as u64 + ib.len() as u64 * 2; flush(&mut vb, &mut ib, &mut arenas); }
-    
         // draw items: every surface of every group, instances split into 32 m cells so the view can
         // leave out what is off screen
         let mut insts: Vec<Inst> = vec![];
+        let mut boxed: Vec<Inst> = vec![]; // what the graphics card gets on phones
         let mut items: Vec<DrawItem> = vec![];
         let mut bmin = Vec3::splat(f32::MAX);
         let mut bmax = Vec3::splat(f32::MIN);
         let mut solid = vec![false; xfs.len() / 12];
         for gr in &scene.groups {
-            let Some(ms) = mesh_surfs.get(gr.mesh as usize) else { continue };
+            let Some(ms) = meshes.get(gr.mesh as usize) else { continue };
             let mut cells: std::collections::BTreeMap<(i32, i32, i32), Vec<usize>> = Default::default();
             for k in 0..gr.count as usize {
                 let o = (gr.first as usize + k) * 12;
@@ -993,7 +1205,6 @@ impl Loader {
                 let mi = gr.mats.get(s.slot as usize).copied().unwrap_or(u32::MAX);
                 if mi == u32::MAX || mi as usize >= mats.len() { continue; }
                 let tint = gr.tints.get(s.slot as usize).copied().flatten();
-                let (arena, first_index, base_vertex) = place[gr.mesh as usize][si];
                 let corners: Vec<Vec3> = (0..8).map(|c| Vec3::new(if c & 1 == 0 { s.min.x } else { s.max.x }, if c & 2 == 0 { s.min.y } else { s.max.y }, if c & 4 == 0 { s.min.z } else { s.max.z })).collect();
                 for offs in cells.values() {
                     let inst_first = insts.len() as u32;
@@ -1011,27 +1222,27 @@ impl Loader {
                             mx = mx.max(w);
                         }
                         let t = match tint { Some(c) => [c[0], c[1], c[2], 1.0], None => [1.0, 1.0, 1.0, 0.0] };
-                        insts.push(Inst { r0, r1, r2, tint: t });
+                        let i = Inst { r0, r1, r2, tint: t };
+                        if lite { boxed.push(i.boxed(s.cpu.lo, s.cpu.scale)); }
+                        insts.push(i);
                     }
                     let kind = mats[mi as usize].1;
                     if kind != Kind::Helper { bmin = bmin.min(mn); bmax = bmax.max(mx); }
                     if kind == Kind::Opaque { for &o in offs { solid[o / 12] = true; } }
-                    items.push(DrawItem { arena, first_index, index_count: s.idx.len() as u32, base_vertex, inst_first, inst_count: offs.len() as u32, mat: mi, kind, min: mn, max: mx, mesh: gr.mesh, surf: si as u32, cover: kind == Kind::Opaque && !mats[mi as usize].2 });
+                    items.push(DrawItem { arena: s.arena, first_index: s.first_index, index_count: s.cpu.idx.len() as u32, base_vertex: s.base_vertex, inst_first, inst_count: offs.len() as u32, mat: mi, kind, min: mn, max: mx, mesh: gr.mesh, surf: si as u32, cover: kind == Kind::Opaque && !mats[mi as usize].2 });
                 }
             }
         }
         items.sort_by_key(|it| (it.kind, it.mat, it.arena));
-        let cpu: Vec<Vec<(Vec<Vec3>, Vec<u16>)>> = mesh_surfs.iter().map(|ms| ms.iter().map(|s| {
-            let p: Vec<Vec3> = s.vbytes.chunks_exact(crate::package::VERTEX_BYTES).map(|v| Vec3::new(f32::from_le_bytes(v[0..4].try_into().unwrap()), f32::from_le_bytes(v[4..8].try_into().unwrap()), f32::from_le_bytes(v[8..12].try_into().unwrap()))).collect();
-            (p, s.idx.clone())
-        }).collect()).collect();
-        let inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("instances"), contents: bytemuck::cast_slice(&insts), usage: wgpu::BufferUsages::VERTEX });
+        let cpu: Vec<Vec<CpuSurf>> = meshes.into_iter().map(|ms| ms.into_iter().map(|s| s.cpu).collect()).collect();
+        let inst = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: Some("instances"), contents: bytemuck::cast_slice(if lite { &boxed } else { &insts }), usage: wgpu::BufferUsages::VERTEX });
         gpu_bytes += insts.len() as u64 * 64;
+        mem.buffers.push(inst.clone());
         // the map's own extent for the shadow map: manifest bounds (1 %..99 % of the objects) widened
         let mb = (Vec3::from(man.bounds[0]), Vec3::from(man.bounds[1]));
         let bounds = (mb.0.max(bmin) - Vec3::splat(15.0), mb.1.min(bmax) + Vec3::splat(15.0));
         let pts: Vec<Vec3> = solid.iter().enumerate().filter(|(_, s)| **s).map(|(i, _)| Vec3::new(xfs[i * 12 + 9], xfs[i * 12 + 10], xfs[i * 12 + 11])).collect();
         let home = building_pose(&pts);
-        Ok(LoadResult { scene: GpuScene { arenas, inst, mats: mats.into_iter().map(|m| m.0).collect(), items, bounds, home, gpu_bytes, cpu, cpu_inst: insts, info: scene, chunks: None }, manifest: man, missing_textures: missing })
+        Ok(LoadResult { scene: GpuScene { _mem: mem, arenas, inst, mats: mats.into_iter().map(|m| m.0).collect(), items, bounds, home, gpu_bytes, cpu, cpu_inst: insts, info: scene, chunks: None }, manifest: man, missing_textures: missing })
     }
 }

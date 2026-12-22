@@ -64,6 +64,7 @@
     <nav class="nav">
       <a href="#maps" data-i18n="nav.maps" aria-current="page">Maps</a>
       <a href="weapons.html" data-i18n="nav.weapons">Weapons</a>
+      <a href="operators.html" data-i18n="nav.operators">Operators</a>
       <a href="#controls" data-i18n="nav.keys">Controls</a>
       <a href="#help" data-i18n="nav.help">Requirements</a>
       <a href="https://github.com/N0tLuk3/Siege-Explorer-Web/issues" target="_blank" rel="noopener" data-i18n="nav.issues">Issues ↗</a>
@@ -105,6 +106,7 @@
     <div id="map-grid"></div>
     <div class="lib-end">
       <button id="show-all" class="btn" hidden></button>
+      <p class="lib-note touch-only" data-i18n="lib.note.touch">Use Wi-Fi: a map is a download of 130 to 700 MB.</p>
       <p class="lib-note" data-i18n="lib.note">Opening a map downloads it from GitHub, which sees your IP address when you do.</p>
     </div>
   </section>
@@ -113,7 +115,16 @@
     <div class="wrap two">
       <section id="controls">
         <h2 data-i18n="nav.keys">Controls</h2>
-        <table class="keys">
+        <table class="keys touch-only">
+          <tbody>
+            <tr><th><kbd data-i18n="tkey.stick">Stick</kbd></th><td data-i18n="key.move">move</td></tr>
+            <tr><th><kbd data-i18n="tkey.drag">Drag</kbd></th><td data-i18n="tkey.look">look around</td></tr>
+            <tr><th><kbd>▲</kbd><kbd>▼</kbd></th><td data-i18n="tkey.updown">up, down</td></tr>
+            <tr><th><kbd>−</kbd><kbd>+</kbd></th><td data-i18n="key.speed">change speed</td></tr>
+            <tr><th><kbd data-i18n="tkey.tap">Tap</kbd></th><td data-i18n="key.info">what am I looking at</td></tr>
+          </tbody>
+        </table>
+        <table class="keys no-touch">
           <tbody>
             <tr><th><kbd data-i18n="key.click">Click</kbd></th><td data-i18n="key.start">start flying</td></tr>
             <tr><th><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></th><td data-i18n="key.move">move</td></tr>
@@ -130,7 +141,8 @@
       <section id="help">
         <h2 data-i18n="side.req">Before you start</h2>
         <p data-i18n="how.req">Current Chrome, Edge or Firefox on a Windows PC. A map takes 0.3 to 1.5 GB of graphics memory.</p>
-      <p data-i18n="hw.note">Hardware acceleration has to be on. Chrome, Edge and Opera have it under Settings → System. Restart the browser after changing it.</p>
+        <p data-i18n="how.mobile">Phones and tablets: Chrome on Android 12 or newer, Safari from iOS 26. Textures are smaller there.</p>
+      <p class="no-touch" data-i18n="hw.note">Hardware acceleration has to be on. Chrome, Edge and Opera have it under Settings → System. Restart the browser after changing it.</p>
       </section>
     </div>
   </div>
@@ -167,11 +179,26 @@
   </div>
   <div class="v-fan" data-i18n="fan.viewer">Beta. Unofficial fan project, not affiliated with Ubisoft.</div>
   <div id="v-hint" class="v-hint">
-    <b data-i18n="v.hint.title">Click to fly</b>
-    <span data-i18n="v.hint.keys">Esc gives you the mouse back.</span>
+    <b class="no-touch" data-i18n="v.hint.title">Click to fly</b>
+    <span class="no-touch" data-i18n="v.hint.keys">Esc gives you the mouse back.</span>
+    <b class="touch-only" data-i18n="v.hint.touch">Drag to look around</b>
+    <span class="touch-only" data-i18n="v.hint.touch2">Fly with the stick. Tap something to see what it is.</span>
   </div>
   <div id="v-cross" class="v-cross" hidden></div>
   <div id="v-hud" class="v-hud"></div>
+  <!-- phones and tablets (touch.js) -->
+  <div id="t-controls" class="t-controls touch-only">
+    <div id="t-stick" class="t-stick"><i></i></div>
+    <div class="t-speed">
+      <button id="t-slower" type="button" aria-label="Slower">−</button>
+      <span><b id="t-speed">8.0</b> <span data-i18n="hud.speed">m/s</span></span>
+      <button id="t-faster" type="button" aria-label="Faster">+</button>
+    </div>
+    <div class="t-updown">
+      <button id="t-up" type="button" aria-label="Up">▲</button>
+      <button id="t-down" type="button" aria-label="Down">▼</button>
+    </div>
+  </div>
   <aside id="v-info" class="v-panel v-info" hidden></aside>
   <aside id="v-settings" class="v-panel v-settings" hidden>
     <h3 data-i18n="set.title">View</h3>

@@ -65,6 +65,7 @@ function systemInfo() {
     `Page language: ${document.documentElement.lang}`,
     c.map ? `Last map: ${c.map}` : "",
     c.weapon ? `Last weapon: ${c.weapon}` : "",
+    c.operator ? `Last operator: ${c.operator}` : "",
     c.pos ? `Camera position: ${c.pos}` : "",
     c.error ? `Last error: ${c.error}` : "",
   ].filter(Boolean).join("\n");

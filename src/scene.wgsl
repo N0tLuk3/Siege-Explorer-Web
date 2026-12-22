@@ -1,6 +1,8 @@
 // Map shader. Game space: metres, z up. Texture slots (MECHANICS.md "Materialien"):
 // 0 colour, 1 normal (BC5, red/green), 2 surface values (r metal, g gloss, b occlusion),
-// 5 detail normal, 6 height of layer A, 7 colour mask, 10/11/12 layer B of two-layer materials.
+// 5 detail normal (not on phones), 6 height of layer A, 7 colour mask, 10/11/12 layer B of two-layer materials.
+// Lines between "//#lite" and "//#end" are for phones and tablets only, between "//#full" and
+// "//#end" for all others (render.rs scene_source).
 
 struct Globals {
     view_proj: mat4x4<f32>,
@@ -15,6 +17,7 @@ struct Globals {
     ground: vec4<f32>,   // rgb, w fog density
     opts: vec4<f32>,     // x view mode, y normal strength, z show helpers, w shadow texel
     indoor: vec4<f32>,   // rgb light under roofs, w strength
+    screen: vec4<f32>,   // xy picture size, z vignette, w sRGB encoding on
 };
 
 struct Mat {
@@ -72,6 +75,52 @@ struct VIn {
     @location(8) tint: vec4<f32>,
 };
 
+//#full
+alias VRaw = VIn;
+fn unpack(v: VRaw) -> VIn { return v; }
+// the HDR picture, tone-mapped in post.wgsl
+fn picture(c: vec3<f32>, a: f32, clip: vec4<f32>) -> vec4<f32> { return vec4<f32>(c, a); }
+//#end
+//#lite
+// 16 bytes per vertex instead of 28 (render.rs pack_vertex)
+struct VRaw {
+    @location(0) pos: vec4<f32>,  // xyz in the box of the surface; w: sign of the tangent frame, colour alpha
+    @location(1) nt: vec4<f32>,   // normal and tangent, octahedral
+    @location(3) uv: vec2<f32>,
+    @location(5) r0: vec4<f32>,
+    @location(6) r1: vec4<f32>,
+    @location(7) r2: vec4<f32>,
+    @location(8) tint: vec4<f32>,
+};
+fn oct(e: vec2<f32>) -> vec3<f32> {
+    let z = 1.0 - abs(e.x) - abs(e.y);
+    let k = max(-z, 0.0);
+    return normalize(vec3<f32>(e.x + select(k, -k, e.x >= 0.0), e.y + select(k, -k, e.y >= 0.0), z));
+}
+fn unpack(r: VRaw) -> VIn {
+    let q = u32(r.pos.w * 65535.0 + 0.5);
+    var v: VIn;
+    v.pos = r.pos.xyz;
+    v.nrm = vec4<f32>(oct(r.nt.xy), 0.0);
+    v.tan = vec4<f32>(oct(r.nt.zw), select(1.0, -1.0, q >= 32768u));
+    v.uv = r.uv;
+    v.col = vec4<f32>(1.0, 1.0, 1.0, f32(q & 32767u) / 32767.0);
+    v.r0 = r.r0;
+    v.r1 = r.r1;
+    v.r2 = r.r2;
+    v.tint = r.tint;
+    return v;
+}
+// straight into the picture on the page: no HDR picture in between
+fn picture(c: vec3<f32>, a: f32, clip: vec4<f32>) -> vec4<f32> {
+    var x = aces(c * g.sun_col.w);
+    let d = clip.xy / g.screen.xy - 0.5;
+    x = x * (1.0 - dot(d, d) * g.screen.z);
+    if (g.screen.w > 0.5) { x = to_srgb(x); }
+    return vec4<f32>(x, a);
+}
+//#end
+
 struct VOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) wpos: vec3<f32>,
@@ -88,7 +137,8 @@ fn world_of(v: VIn) -> vec3<f32> {
 }
 
 @vertex
-fn vs_main(v: VIn) -> VOut {
+fn vs_main(raw: VRaw) -> VOut {
+    let v = unpack(raw);
     var o: VOut;
     let w = world_of(v);
     o.wpos = w;
@@ -220,6 +270,14 @@ fn shadow(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
     if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0 || p.z <= 0.0 || p.z >= 1.0) { return 1.0; }
     let ts = g.opts.w;
     var sum = 0.0;
+    //#lite
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let o = vec2<f32>(f32(k & 1u), f32(k >> 1u)) * 2.0 - 1.0;
+        sum = sum + textureSampleCompareLevel(shadow_map, shadow_smp, uv + o * ts, p.z - 0.0006);
+    }
+    return sum * 0.25;
+    //#end
+    //#full
     // 3×3 filtered taps (each one already blends 2×2 texels): soft edges over ±2 texels
     for (var y = -1.0; y <= 1.0; y = y + 1.0) {
         for (var x = -1.0; x <= 1.0; x = x + 1.0) {
@@ -227,6 +285,7 @@ fn shadow(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
         }
     }
     return sum / 9.0;
+    //#end
 }
 
 // 1 = open sky above, 0 = under a roof (top-down height map, soft 3×3 filtered taps ≈ ±0.35 m)
@@ -236,12 +295,21 @@ fn sky_open(wpos: vec3<f32>, n: vec3<f32>) -> f32 {
     if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) { return 1.0; }
     let ts = 1.0 / 2048.0;
     var sum = 0.0;
+    //#lite
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let o = vec2<f32>(f32(k & 1u), f32(k >> 1u)) * 2.0 - 1.0;
+        sum = sum + textureSampleCompareLevel(cover_map, shadow_smp, uv + o * ts * 2.5, p.z);
+    }
+    return sum * 0.25;
+    //#end
+    //#full
     for (var y = -1.0; y <= 1.0; y = y + 1.0) {
         for (var x = -1.0; x <= 1.0; x = x + 1.0) {
             sum = sum + textureSampleCompareLevel(cover_map, shadow_smp, uv + vec2<f32>(x, y) * ts * 3.0, p.z);
         }
     }
     return sum / 9.0;
+    //#end
 }
 
 fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> vec3<f32> {
@@ -313,9 +381,9 @@ fn debug_view(s: Surf, i: VOut) -> vec3<f32> {
 @fragment
 fn fs_opaque(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = surface(i, front);
-    if (g.opts.x > 0.5) { return vec4<f32>(debug_view(s, i), 1.0); }
-    if (kind(K_EMISSIVE)) { return vec4<f32>(s.albedo * EMISSIVE_STRENGTH, 1.0); }
-    return vec4<f32>(shade(s, i.wpos), 1.0);
+    if (g.opts.x > 0.5) { return picture(debug_view(s, i), 1.0, i.clip); }
+    if (kind(K_EMISSIVE)) { return picture(s.albedo * EMISSIVE_STRENGTH, 1.0, i.clip); }
+    return picture(shade(s, i.wpos), 1.0, i.clip);
 }
 
 // cut-outs (leaves, fences, wire): alpha to coverage gives smooth edges with MSAA
@@ -325,9 +393,9 @@ fn fs_cutout(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f
     // edges sharpened to the pixel, soft alpha (stickers, dirt) keeps a short ramp
     let a = clamp((s.alpha - 0.5) / max(fwidth(s.alpha), 0.2) + 0.5, 0.0, 1.0);
     if (a <= 0.0) { discard; }
-    if (g.opts.x > 0.5) { return vec4<f32>(debug_view(s, i), a); }
-    if (kind(K_EMISSIVE)) { return vec4<f32>(s.albedo * EMISSIVE_STRENGTH, a); }
-    return vec4<f32>(shade(s, i.wpos), a);
+    if (g.opts.x > 0.5) { return picture(debug_view(s, i), a, i.clip); }
+    if (kind(K_EMISSIVE)) { return picture(s.albedo * EMISSIVE_STRENGTH, a, i.clip); }
+    return picture(shade(s, i.wpos), a, i.clip);
 }
 
 // glass and soft overlays, blended over the scene
@@ -339,11 +407,11 @@ fn fs_blend(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         // glow laid over what is behind: dark parts of the picture fade out (light coves)
         let c = s.albedo * EMISSIVE_STRENGTH;
         let lum = max(max(s.albedo.r, s.albedo.g), s.albedo.b);
-        return vec4<f32>(c, clamp(lum * 1.5, 0.0, 1.0));
+        return picture(c, clamp(lum * 1.5, 0.0, 1.0), i.clip);
     }
     if (kind(K_WATER)) {
         // shore water over the open water: same look, half see-through
-        return vec4<f32>(shade(s, i.wpos), clamp(m.base.a, 0.3, 1.0));
+        return picture(shade(s, i.wpos), clamp(m.base.a, 0.3, 1.0), i.clip);
     }
     if (kind(K_GLASS)) {
         // glass (estimated look, the game's glass shader is not readable): the tint (colour
@@ -369,24 +437,25 @@ fn fs_blend(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f3
         let body = shade(s, i.wpos);
         let w_refl = (f * 0.9 + 0.04) / max(a, 1e-3);
         let c = mix(body, refl, clamp(w_refl, 0.0, 1.0));
-        return vec4<f32>(c, a);
+        return picture(c, a, i.clip);
     }
     let c = shade(s, i.wpos);
-    return vec4<f32>(c, a);
+    return picture(c, a, i.clip);
 }
 
 // helper surfaces without texture (blockers, volumes): only drawn on request, see-through
 @fragment
 fn fs_helper(i: VOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let n = normalize(i.n);
-    return vec4<f32>(vec3<f32>(0.9, 0.35, 0.8) * (0.5 + 0.5 * abs(n.z)), 0.25);
+    return picture(vec3<f32>(0.9, 0.35, 0.8) * (0.5 + 0.5 * abs(n.z)), 0.25, i.clip);
 }
 
 // ---------- shadow map ----------
 struct SOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
 
 @vertex
-fn vs_shadow(v: VIn) -> SOut {
+fn vs_shadow(raw: VRaw) -> SOut {
+    let v = unpack(raw);
     var o: SOut;
     o.clip = g.shadow_mat * vec4<f32>(world_of(v), 1.0);
     o.uv = v.uv;
@@ -415,5 +484,5 @@ fn vs_sky(@builtin(vertex_index) vi: u32) -> SkyOut {
 fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
     let far = g.inv_view_proj * vec4<f32>(i.ndc, 0.0001, 1.0);
     let d = normalize(far.xyz / far.w - g.eye.xyz);
-    return vec4<f32>(sky_color(d), 1.0);
+    return picture(sky_color(d), 1.0, i.clip);
 }

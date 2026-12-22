@@ -2,19 +2,21 @@
 // weapon are a few pack files (skin-packs/, made by weapons-export.ts): an index with the materials
 // and the place of every texture, and parts of about 2.5 MB. They stay in memory while the weapon
 // is open, and in the browser's Cache Storage for the next visit (the last few weapons only).
-const PREFIX = "weapon-skins-";
+// The operator viewer uses the same for the textures of an operator, with names of its own:
+// prefix of the Cache Storage, localStorage key of the recent ones, folder of the packs in the repo.
+const WEAPONS = { prefix: "weapon-skins-", recent: "weaponSkins", dir: "skin-packs" };
 const KEEP = 8; // weapons kept in Cache Storage (about 25 MB each)
 const PARALLEL = 3;
 let store = null;
 
 /** commit: what the weapon repo is pinned to. Its files never change, so they can be kept. Without
  *  a commit (main branch, local preview) nothing is kept beyond this page */
-export async function initSkinCache(commit) {
+export async function initSkinCache(commit, { prefix } = WEAPONS) {
   store = null;
   try {
     if (!("caches" in self)) return;
-    const name = PREFIX + commit;
-    for (const k of await caches.keys()) if (k.startsWith(PREFIX) && (!commit || k !== name)) await caches.delete(k);
+    const name = prefix + commit;
+    for (const k of await caches.keys()) if (k.startsWith(prefix) && (!commit || k !== name)) await caches.delete(k);
     if (commit) store = await caches.open(name);
   } catch { /* storage blocked: memory only */ }
 }
@@ -35,26 +37,26 @@ async function load(url, signal, priority) {
 }
 
 /** drops the weapons that were not opened for the longest time */
-async function tidy(id) {
+async function tidy(id, { recent, dir }) {
   if (!store) return;
   let ids = [];
-  try { ids = JSON.parse(localStorage.getItem("weaponSkins") || "[]"); } catch { /* storage blocked */ }
+  try { ids = JSON.parse(localStorage.getItem(recent) || "[]"); } catch { /* storage blocked */ }
   ids = [id, ...(Array.isArray(ids) ? ids : []).filter((x) => x !== id)].slice(0, KEEP);
-  try { localStorage.setItem("weaponSkins", JSON.stringify(ids)); } catch { /* storage blocked */ }
+  try { localStorage.setItem(recent, JSON.stringify(ids)); } catch { /* storage blocked */ }
   for (const req of await store.keys()) {
-    const m = /\/skin-packs\/([0-9a-f]+)[-.]/.exec(req.url);
+    const m = new RegExp(`/${dir}/([0-9a-f]+)[-.]`).exec(req.url);
     if (m && !ids.includes(m[1])) await store.delete(req);
   }
 }
 
 /** asset: path in the weapon repo → address. onProgress is called after every loaded part */
-export function openSkinPack(id, asset, onProgress) {
+export function openSkinPack(id, asset, onProgress, names = WEAPONS) {
   const abort = new AbortController();
   const parts = new Map(); // number → Promise<ArrayBuffer>
   let index = null, total = 0, got = 0;
 
   let indexLoad = null;
-  const loadIndex = () => (indexLoad ??= load(asset(`skin-packs/${id}.json`), abort.signal, "high").then((b) => {
+  const loadIndex = () => (indexLoad ??= load(asset(`${names.dir}/${id}.json`), abort.signal, "high").then((b) => {
     index = JSON.parse(new TextDecoder().decode(b));
     total = index.parts.reduce((n, p) => n + p.bytes, 0);
     return index;
@@ -74,7 +76,7 @@ export function openSkinPack(id, asset, onProgress) {
 
   // ahead of time, unless the visitor asked for little traffic; picked skins still load then
   (async () => {
-    await tidy(id).catch(() => { /* only housekeeping */ });
+    await tidy(id, names).catch(() => { /* only housekeeping */ });
     if (navigator.connection?.saveData || !(await loadIndex())) return;
     let next = 0;
     const lane = async () => { while (next < index.parts.length) await part(next++, "low"); };

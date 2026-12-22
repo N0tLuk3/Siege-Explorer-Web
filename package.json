@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "devDependencies": {
-    "three": "0.183.2",
-    "tex-decoder": "2.0.0"
+    "sharp": "^0.35.6",
+    "tex-decoder": "2.0.0",
+    "three": "0.183.2"
   }
 }

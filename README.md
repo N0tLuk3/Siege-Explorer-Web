@@ -1,7 +1,7 @@
 # Siege Explorer
 
 Unofficial, fan-made website for exploring Rainbow Six Siege in 3D. The start page (`index.html`)
-leads to two viewers:
+leads to three viewers:
 
 - **Map Viewer** (`maps.html`): maps with noclip. It is the public companion to the desktop R6 Map
   Viewer: the same renderer, compiled to WebAssembly and drawn with WebGPU on the visitor's own
@@ -9,6 +9,8 @@ leads to two viewers:
 - **Weapon Viewer** (`weapons.html`): every weapon and charm, with attachments, weapon skins and
   charms, drawn with three.js (WebGL 2). Built from the Siege Vault website's viewer and laid out
   like the map page: a list, then a full-screen view that can be minimized.
+- **Operator Viewer** (`operators.html`): every operator with uniforms, headgear and single parts. Works
+  like the weapon viewer.
 
 Live at [r6siege.net](https://r6siege.net/). The maps come from the GitHub repo
 [Siege-Maps](https://github.com/N0tLuk3/Siege-Maps); the browser loads a map's files straight from
@@ -27,6 +29,34 @@ form on the site (no GitHub account needed).
 ./build.sh          # wasm into web/pkg, plus web/lizenzen.html and web/maps.json
                     # (needs rustup's wasm32 target, wasm-bindgen-cli 0.2.130 and bun)
 bun serve.ts        # http://127.0.0.1:8080/ without PHP (WebGPU needs localhost or https)
+```
+
+### Loading a map
+
+`web/load.js` fetches all part files of a map from GitHub at once; web workers (`web/load-worker.js`, up to 8)
+unpack them while they come in, and the page only hands the result to the graphics card. The scene is built when
+all parts are there. A dropped connection or a server error is tried again up to three times. Phones fetch three
+parts at a time, scene and geometry before the textures.
+
+### Phones and tablets
+
+The map viewer also runs on touch devices with WebGPU (Chrome on Android 12+, Safari on iOS 26+):
+
+- `web/touch.js`: stick, look by dragging, up/down, speed, tap for object info. `isTouch` also starts the
+  viewer in `lite` mode.
+- `src/etc.rs`: phones have no BC textures, so the workers convert them to ETC2/EAC while loading.
+- `lite` in `src/render.rs`: a map takes about 150 to 180 MB of graphics memory instead of 0.3 to 1.5 GB.
+  16 bytes per vertex instead of 28, no HDR picture (tone mapping in `scene.wgsl`, lines between `//#lite` and
+  `//#end`), smaller 16 bit shadow maps, and a still picture is drawn only four times a second.
+  The download is the same size as on a PC.
+- `Loader::texture_plan`: cuts the textures down to a budget, so that all have about the same number of pixels
+  per metre of surface. The budget is `TEX_MB` in `web/maps.js` (80 MB, estimated). When the device takes the
+  graphics card away or the browser throws the page away, the next size down (48, 28 MB) is used from then on.
+- When the browser takes the graphics card away (too little memory), the page says so and the map can be opened again.
+
+```bash
+# converter: round trip tests, and quality in dB on a real part file (PART)
+PART=<map>/tex_00.r6p cargo test --release --target x86_64-pc-windows-msvc -- --include-ignored --nocapture
 ```
 
 ### Weapon Viewer
@@ -66,6 +96,29 @@ Local preview without GitHub (skins cut down on the fly, as in the export):
 WEAPON_ASSETS="D:/CraftAnything/Siege Website/public/assets" SKIN_SIZE=256 bun serve.ts
 ```
 
+### Operator Viewer
+
+Same idea as the weapons: the models live in [Siege-Operator](https://github.com/N0tLuk3/Siege-Operator)
+(`web/operators-config.js`), pinned in `web/operators.json` by `weapons-list.ts`. The repo is made
+from the installed game with the R6 asset viewer's catalog; asset viewer and game are only read.
+
+```bash
+# cd <asset viewer>/app/tools && python -B "<here>/operators-extra.py"   # uniforms its catalog leaves out
+bun operators-convert.ts                # game → operators-cache/ (--reindex after a game update, see its header)
+bun operators-faces.ts && bun operators-convert.ts   # faces for heads that have none in the game data
+bun operators-export.ts                 # → ../Siege-Operator/
+bun operators-previews.ts               # → operators-previews/, pictures for the list
+bun operators-export.ts --commit        # copies the pictures, commits in parts of ≤ 1.5 GB
+cd ../Siege-Operator                    # push commit by commit, as for the weapons above
+cd - && bun weapons-list.ts
+OPERATOR_ASSETS=../Siege-Operator bun serve.ts   # preview without GitHub
+```
+
+Textures are AVIF (`textures/`, up to 1024 px) instead of the game's DDS, with the colour masks baked in;
+`packs/` has all textures of an operator at 256 px, loaded ahead through `web/skin-cache.js`. The game
+data names no side: new operators have to be added to `web/operators-sides.js`, else they appear under "Other".
+"Matching the uniform" picks the headgear with the same name and season. Links: `#<operator>&u=<uniform>&h=<headgear>&off=<parts>`.
+
 three.js and the DDS decoder for skins are bundled into `web/vendor/` (committed). After changing
 `weapons-src/` or the versions in `package.json`: `bun install && bun vendor.ts`.
 
@@ -88,6 +141,7 @@ hidden `.htaccess` files. After uploading, reload with Ctrl+F5.
 - `maps-list.ts`, `licenses.ts`: generators for `web/maps.json` and `web/lizenzen.html`
 - `plan.ts`: draws the floor plans for the page header (`web/plans/`, `web/plans.js`) by cutting real maps at one height; the page shows a random one
 - `serve.ts`: local preview (static only: no PHP, no `.htaccess`)
-- `web/`: the website: `index.html` + `home.js` (start page), `maps.html` + `maps.js` (map viewer), `weapons.html` + `weapons.js` (weapon viewer), `lang.js` + `i18n.js` (texts, EN/DE)
+- `web/`: the website: `index.html` + `home.js` (start page), `maps.html` + `maps.js` (map viewer), `weapons.html` + `weapons.js` (weapon viewer), `operators.html` + `operators.js` (operator viewer), `lang.js` + `i18n.js` (texts, EN/DE)
 - `weapons-src/`, `vendor.ts`: sources of the bundles in `web/vendor/` (three.js, skin worker)
-- `weapons-previews.ts`, `weapons-export.ts`, `weapons-list.ts`: render the side views, build the weapon repo, and pin it in `web/weapons.json`
+- `weapons-previews.ts`, `weapons-export.ts`, `weapons-list.ts`: render the side views, build the weapon repo, and pin both model repos in `web/weapons.json` and `web/operators.json`
+- `operators-extra.py`, `operators-convert.ts`, `operators-export.ts`, `operators-previews.ts`: build the operator repo

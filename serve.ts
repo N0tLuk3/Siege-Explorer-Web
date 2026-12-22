@@ -4,11 +4,13 @@
 // Weapon viewer: WEAPON_ASSETS=<folder with catalog.json> serves that folder under /assets/ instead
 // of the GitHub repo: the weapon repo made by weapons-export.ts, or the Siege Website's public/assets
 // (then with SKIN_SIZE=512 the skin textures are cut down on the fly, as the export does).
+// Operator viewer: OPERATOR_ASSETS=<the operator repo made by operators-export.ts>, served under /operator-assets/.
 // What only the export makes (skin-packs/, previews/) is then made or looked up here.
 import { trimDDS, buildSkinPack } from "./weapons-export.ts";
 
 const root = import.meta.dir.replaceAll("\\", "/") + "/web/";
 const weaponAssets = process.env.WEAPON_ASSETS?.replaceAll("\\", "/").replace(/\/?$/, "/");
+const operatorAssets = process.env.OPERATOR_ASSETS?.replaceAll("\\", "/").replace(/\/?$/, "/");
 const skinSize = Number(process.env.SKIN_SIZE ?? 0);
 const port = Number(process.env.PORT ?? 8080);
 const types: Record<string, string> = { ".glb": "model/gltf-binary", ".dds": "application/octet-stream" };
@@ -34,6 +36,11 @@ Bun.serve({
     let path = decodeURIComponent(new URL(req.url).pathname);
     if (path.includes("..") || path.includes("/.") || path.startsWith("/api/")) return new Response("not found", { status: 404 });
     if (path.endsWith("/")) path += "index.html";
+    if (operatorAssets && path === "/operators.json") return Response.json({ base: "operator-assets/" });
+    if (operatorAssets && path.startsWith("/operator-assets/")) {
+      const file = Bun.file(operatorAssets + path.slice(17));
+      return (await file.exists()) ? new Response(file, { headers: { "Cache-Control": "no-cache" } }) : new Response("not found", { status: 404 });
+    }
     if (weaponAssets && path === "/weapons.json") return Response.json({ base: "assets/" });
     // the full size skins of the weapon repo are the Siege Website's own files
     const hd = !!weaponAssets && path.startsWith("/assets/skin-textures-hd/");
