@@ -17,6 +17,23 @@ const NEAR_PLANE: f32 = 0.05;
 /// radians per mouse pixel: game defaults (sensitivity 51 × unit 0.002) × the desktop factor 0.005
 const RAD_PER_PX: f32 = 51.0 * 0.002 * 0.005;
 
+// walking (estimated: an operator's eye height and pace, not read from the game)
+/// eye above the feet, standing and crouched
+const EYE: f32 = 1.65;
+const EYE_CROUCH: f32 = 1.05;
+/// how far the body keeps from walls
+const RADIUS: f32 = 0.3;
+/// highest step taken without jumping (stairs, kerbs)
+const STEP: f32 = 0.45;
+const WALK_SPEED: f32 = 4.5;
+const SPRINT_FACTOR: f32 = 1.6;
+const CROUCH_FACTOR: f32 = 0.5;
+const GRAVITY: f32 = 9.81;
+/// a small jump, about 0.9 m: over a low fence or onto a crate
+const JUMP_SPEED: f32 = 4.2;
+/// surfaces flatter than this (normal z) can be walked on; steeper ones are walls
+const FLOOR_NZ: f32 = 0.7;
+
 #[wasm_bindgen]
 pub struct Viewer {
     device: wgpu::Device,
@@ -38,6 +55,12 @@ pub struct Viewer {
     pitch: f32,
     speed: f32,
     flying: bool,
+    /// walking instead of noclip: gravity, floors and walls
+    walking: bool,
+    /// walking: vertical speed (m/s), current eye height, standing on something
+    vz: f32,
+    eye: f32,
+    on_ground: bool,
     fov: f32,
     mouse_scale: f32,
     invert: bool,
@@ -119,7 +142,7 @@ impl Viewer {
         let v3d = Viewer3D::new(&device, &queue, format, lite);
         Ok(Viewer {
             device, queue, surface, config, v3d, loader: None, manifest: None, missing_textures: 0, bc, lite, tex_budget: (tex_mb as u64) << 20, lost,
-            pos: Vec3::new(0.0, 0.0, 6.0), yaw: 0.0, pitch: -0.1, speed: BASE_SPEED, flying: false, fov: 87.0, mouse_scale: 1.0, invert: false,
+            pos: Vec3::new(0.0, 0.0, 6.0), yaw: 0.0, pitch: -0.1, speed: BASE_SPEED, flying: false, walking: false, vz: 0.0, eye: EYE, on_ground: false, fov: 87.0, mouse_scale: 1.0, invert: false,
             keys: HashSet::new(), stick: Vec3::ZERO, look: (0.0, 0.0), wheel: 0.0, home: (Vec3::new(0.0, 0.0, 6.0), 0.0, -0.1), spawn: None, building: None,
             sun_az: 38.0, sun_el: 48.0, shadows: true, sun_strength: 2.6, ambient: 0.9, exposure: 1.075, cam_light: 0.0, fog: 0.0006,
             view_mode: 0, normal_strength: 1.0, show_helpers: false, show_glass: true, indoor: 0.75, detail_cull: 0.0015, time: 0.0, fps: 0.0, shown: None,
@@ -195,7 +218,15 @@ impl Viewer {
 
     pub fn reset_view(&mut self) { (self.pos, self.yaw, self.pitch) = self.home; }
 
-    /// jump to the standing point in front of the building; else the view of the building from above;
+    /// the point go_spawn jumps to from now on: a spawn of the game, z on the ground. With a `depth` only
+    /// the spawn area is known: x, y is its middle, z its top and depth its height
+    pub fn set_spawn(&mut self, x: f32, y: f32, z: f32, yaw: f32, depth: f32) {
+        let p = Vec3::new(x, y, z);
+        let eye = if depth > 0.0 { self.v3d.scene.as_ref().and_then(|s| s.stand_near(p, depth, yaw)) } else { Some(p + Vec3::Z * EYE) };
+        if let Some(e) = eye { self.spawn = Some((e, yaw)); }
+    }
+
+    /// jump to the spawn; without set_spawn that is the standing point in front of the building; else the view of the building from above;
     /// map.json's own spawn (far out) only when neither was found
     pub fn go_spawn(&mut self) {
         if let Some((p, yaw)) = self.spawn {
@@ -212,6 +243,27 @@ impl Viewer {
     }
 
     pub fn set_flying(&mut self, on: bool) { self.flying = on; if !on { self.keys.clear(); } }
+
+    /// walking (true) or noclip (false). Walking starts where the camera is when there is a floor
+    /// within a few metres below it, else at the standing point in front of the building (not a long
+    /// fall from the overview); it is refused (false) while no map is open.
+    pub fn set_walking(&mut self, on: bool) -> bool {
+        let on = on && self.v3d.scene.is_some();
+        if on && !self.walking {
+            self.vz = 0.0;
+            self.eye = EYE;
+            self.on_ground = false;
+            // builds the lookup now, not in the middle of the first step
+            let floor = self.v3d.scene.as_ref().and_then(|sc| sc.ray(self.pos, -Vec3::Z, EYE + 3.0, false));
+            if floor.is_none() { self.go_spawn(); }
+            self.pitch = self.pitch.clamp(-0.6, 0.6);
+        }
+        self.walking = on;
+        self.shown = None;
+        on
+    }
+
+    pub fn is_walking(&self) -> bool { self.walking }
 
     /// KeyboardEvent.code
     pub fn key(&mut self, code: &str, down: bool) {
@@ -282,6 +334,17 @@ impl Viewer {
         self.yaw -= dx * s;
         let dy = if self.invert { -dy } else { dy };
         self.pitch = (self.pitch - dy * s).clamp(-1.55, 1.55);
+        if self.walking {
+            let crouch = mv.z < 0.0 || self.stick.z < -0.5;
+            let jump = mv.z > 0.0 || self.stick.z > 0.5;
+            let fac = if crouch { CROUCH_FACTOR } else if shift { SPRINT_FACTOR } else if alt { CROUCH_FACTOR } else { 1.0 };
+            let fwd = Vec3::new(self.yaw.cos(), self.yaw.sin(), 0.0);
+            let right = Vec3::new(self.yaw.sin(), -self.yaw.cos(), 0.0);
+            let mut wish = (fwd * mv.x - right * mv.y).normalize_or_zero();
+            if self.stick.x != 0.0 || self.stick.y != 0.0 { wish = (right * self.stick.x + fwd * self.stick.y).clamp_length_max(1.0); }
+            self.walk(dt, wish * WALK_SPEED * fac, crouch, jump);
+            return;
+        }
         if mv != Vec3::ZERO {
             let f = self.forward();
             let right = Vec3::new(self.yaw.sin(), -self.yaw.cos(), 0.0);
@@ -294,6 +357,82 @@ impl Viewer {
             let dir = right * self.stick.x + self.forward() * self.stick.y + Vec3::Z * self.stick.z;
             self.pos += dir.clamp_length_max(1.0) * self.speed * dt;
         }
+    }
+
+    /// One walking step: `vel` is the wanted ground speed (m/s, horizontal). The body is a column of
+    /// RADIUS around the eye's vertical, from the feet to the eye; the map is tested with short rays.
+    fn walk(&mut self, dt: f32, vel: Vec3, crouch: bool, jump: bool) {
+        let Some(sc) = self.v3d.scene.as_ref() else { return };
+        let mut feet = self.pos - Vec3::Z * self.eye;
+        // eye height: crouching lowers it; standing up again only with room above the head
+        let want = if crouch { EYE_CROUCH } else { EYE };
+        if want > self.eye {
+            let room = sc.ray(feet + Vec3::Z * self.eye, Vec3::Z, want - self.eye + 0.1, true).map_or(f32::MAX, |h| h.dist);
+            self.eye = (self.eye + (want - self.eye).min(dt * 4.0)).min(self.eye + (room - 0.1).max(0.0));
+        } else {
+            self.eye = (self.eye - dt * 4.0).max(want);
+        }
+        let eye = self.eye;
+
+        // sideways: rays in the moving direction at three heights; a hit stops the move short of the
+        // wall and the rest slides along it (twice, for corners)
+        let mut rest = vel * dt;
+        for _ in 0..3 {
+            let len = rest.length();
+            if len < 1e-5 { break; }
+            let dir = rest / len;
+            let mut near: Option<crate::render::RayHit> = None;
+            for h in [STEP + 0.05, (STEP + eye) * 0.5, eye - 0.05] {
+                if let Some(hit) = sc.ray(feet + Vec3::Z * h, dir, len + RADIUS, true) {
+                    // a ramp or stairs seen from the side: walkable, not a wall
+                    if hit.normal.z > FLOOR_NZ { continue; }
+                    if near.map_or(true, |n| hit.dist < n.dist) { near = Some(hit); }
+                }
+            }
+            let Some(hit) = near else { feet += rest; break };
+            let go = (hit.dist - RADIUS).max(0.0).min(len);
+            feet += dir * go;
+            let n = Vec3::new(hit.normal.x, hit.normal.y, 0.0).normalize_or_zero();
+            let left = rest - dir * go;
+            rest = left - n * left.dot(n);
+            // pushed into the wall already (spawned inside a corner): back out a little
+            if hit.dist < RADIUS { feet += n * (RADIUS - hit.dist).min(0.05); }
+        }
+
+        // up and down: the floor is the highest surface under the middle and four points of the body's
+        // rim, looked for from one step above the feet (so stairs are climbed)
+        if jump && self.on_ground { self.vz = JUMP_SPEED; self.on_ground = false; }
+        self.vz -= GRAVITY * dt;
+        let fall = (-self.vz * dt).max(0.0);
+        let reach = STEP + fall + if self.on_ground { STEP } else { 0.05 };
+        let mut floor: Option<f32> = None;
+        for off in [Vec3::ZERO, Vec3::X * RADIUS * 0.7, -Vec3::X * RADIUS * 0.7, Vec3::Y * RADIUS * 0.7, -Vec3::Y * RADIUS * 0.7] {
+            let o = feet + off + Vec3::Z * STEP;
+            if let Some(h) = sc.ray(o, -Vec3::Z, reach, false) {
+                if h.normal.z < FLOOR_NZ * 0.8 { continue; }
+                let z = o.z - h.dist;
+                if floor.map_or(true, |f| z > f) { floor = Some(z); }
+            }
+        }
+        let new_z = feet.z + self.vz * dt;
+        match floor {
+            // landing, or keeping to the floor on stairs going down while walking
+            Some(f) if self.vz <= 0.0 && new_z <= f + 0.01 => { feet.z = f; self.vz = 0.0; self.on_ground = true; }
+            Some(f) if self.vz <= 0.0 && self.on_ground && feet.z - f <= STEP => { feet.z = f; self.vz = 0.0; }
+            _ => {
+                // in the air; a ceiling stops the jump
+                if self.vz > 0.0 {
+                    if let Some(h) = sc.ray(feet + Vec3::Z * eye, Vec3::Z, self.vz * dt + 0.1, true) {
+                        feet.z += (h.dist - 0.1).max(0.0);
+                        self.vz = 0.0;
+                    } else { feet.z = new_z; }
+                } else { feet.z = new_z; }
+                self.on_ground = false;
+            }
+        }
+        self.pos = feet + Vec3::Z * eye;
+        // fell out of the map: back to the standing point
+        if self.pos.z < sc.bounds.0.z - 30.0 { self.go_spawn(); self.vz = 0.0; }
     }
 
     fn matrices(&self) -> (Mat4, Mat4) {
@@ -364,7 +503,7 @@ impl Viewer {
     pub fn hud(&self) -> String {
         serde_json::json!({
             "x": self.pos.x, "y": self.pos.y, "z": self.pos.z, "speed": self.speed, "fps": self.fps,
-            "drawn": self.v3d.stats.drawn, "tris": self.v3d.stats.tris, "flying": self.flying, "loaded": self.v3d.scene.is_some(),
+            "drawn": self.v3d.stats.drawn, "tris": self.v3d.stats.tris, "flying": self.flying, "walking": self.walking, "ground": self.on_ground, "loaded": self.v3d.scene.is_some(),
         }).to_string()
     }
 

@@ -7,6 +7,8 @@ import { loadParts } from "./load.js";
 import { TEXT } from "./i18n.js";
 import { setupReport, refreshReport, openReport } from "./report.js";
 import { PLANS } from "./plans.js";
+import { ROOMS } from "./rooms.js";
+import { roomAt } from "./room-at.js";
 import { isTouch, setupTouch } from "./touch.js";
 
 // for the bug report's system info
@@ -187,6 +189,7 @@ const SEASONS = {
   Y5S1: "Void Edge", Y5S2: "Steel Wave", Y5S3: "Shadow Legacy", Y5S4: "Neon Dawn", Y6S1: "Crimson Heist", Y6S2: "North Star", Y6S3: "Crystal Guard", Y6S4: "High Calibre",
   Y7S1: "Demon Veil", Y7S2: "Vector Glare", Y7S3: "Brutal Swarm", Y7S4: "Solar Raid", Y8S1: "Commanding Force", Y8S2: "Dread Factor", Y8S3: "Heavy Mettle", Y8S4: "Deep Freeze",
   Y9S1: "Deadly Omen", Y9S2: "New Blood", Y9S3: "Twin Shells", Y9S4: "Collision Point",
+  Y11S4: "Vital Signal",
 };
 const seasonName = (v) => (v === "Y1S0" ? t("lib.launch") : SEASONS[v] || "");
 
@@ -294,6 +297,33 @@ let shown = null; // the map in the viewer
 let ready = false; // ... and it has finished loading
 let loadId = 0; // a newer load or "close map" stops an older load
 let job = null; // the running download
+let rooms = null; // location names and spawns of the map in the viewer, when there are any
+let spawnAt = 0; // which of the spawns
+
+async function loadRooms(m) {
+  rooms = null;
+  $("#v-spawn-name").textContent = "";
+  $("#v-room").hidden = true;
+  if (!ROOMS[m.dir]) return;
+  try {
+    const r = await fetch(`rooms/${ROOMS[m.dir]}.json`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    if (shown === m) rooms = j;
+  } catch (e) { console.warn("location names:", e); } // the map works without them
+}
+
+/** jumps to an attacker spawn of the game, or in front of the building on a map without known ones */
+function goSpawn(n) {
+  const spawns = rooms?.spawns ?? [];
+  if (spawns.length) {
+    spawnAt = n % spawns.length;
+    const [name, x, y, z, yaw, depth = 0] = spawns[spawnAt];
+    viewer.set_spawn(x, y, z, yaw, depth);
+    $("#v-spawn-name").textContent = `: ${name}`;
+  }
+  viewer.go_spawn();
+}
 
 function showViewer() {
   $("#viewer").hidden = false;
@@ -315,6 +345,7 @@ async function openMap(m) {
   shown = m;
   ready = false;
   running = false;
+  const located = loadRooms(m);
   showViewer();
   $("#v-name").textContent = m.man.name || m.man.key;
   $("#v-ver").textContent = m.version;
@@ -344,6 +375,7 @@ async function openMap(m) {
     setLoad(0.98, t("load.build"));
     await new Promise((r) => setTimeout(r, 20));
     const manifest = await manifestText;
+    await located;
     if (id !== loadId) return;
     const info = JSON.parse(v.finish_load(manifest));
     if (info.name) $("#v-name").textContent = info.name;
@@ -351,6 +383,8 @@ async function openMap(m) {
     ready = true;
     $("#v-load").hidden = true;
     $("#v-hint").hidden = false;
+    goSpawn(0);
+    if (walking) setWalk(true); // chosen before
     if (!$("#viewer").hidden) startLoop(); // minimized while loading: draws once opened again
   } catch (err) {
     if (id !== loadId) return;
@@ -403,7 +437,26 @@ function cameraPosition() {
   return `x ${h.x.toFixed(1)}, y ${h.y.toFixed(1)}, z ${h.z.toFixed(1)}`;
 }
 $("#v-home").addEventListener("click", () => viewer?.reset_view());
-$("#v-spawn").addEventListener("click", () => viewer?.go_spawn());
+$("#v-spawn").addEventListener("click", () => { if (viewer && ready) goSpawn(spawnAt + 1); }); // the next one
+
+// walking (floors, walls, gravity) or noclip; kept between visits
+let walking = store("localStorage", "walk") === "1";
+/** switches walking on or off; before a map is ready only the wish is kept */
+function setWalk(on) {
+  walking = viewer && ready ? viewer.set_walking(on) : on;
+  store("localStorage", "walk", walking ? "1" : null);
+  showWalk();
+}
+function showWalk() {
+  const b = $("#v-walk"), h = $("#v-hint-title");
+  b.dataset.i18n = walking ? "v.fly" : "v.walk";
+  b.textContent = t(b.dataset.i18n);
+  b.classList.toggle("on", walking);
+  h.dataset.i18n = walking ? "v.hint.walk" : "v.hint.title";
+  h.textContent = t(h.dataset.i18n);
+}
+$("#v-walk").addEventListener("click", () => setWalk(!walking));
+showWalk();
 $("#v-settings-btn").addEventListener("click", () => {
   const p = $("#v-settings");
   p.hidden = !p.hidden;
@@ -443,8 +496,11 @@ function startLoop() {
 function drawHud() {
   const h = JSON.parse(viewer.hud());
   $("#v-hud").innerHTML = `x <b>${h.x.toFixed(1)}</b> &nbsp;y <b>${h.y.toFixed(1)}</b> &nbsp;z <b>${h.z.toFixed(1)}</b>
-    &nbsp;·&nbsp; <b>${h.speed.toFixed(1)}</b> ${t("hud.speed")} &nbsp;·&nbsp; <b>${h.fps.toFixed(0)}</b> ${t("hud.fps")}
+    &nbsp;·&nbsp; ${h.walking ? `<b>${t("hud.walk")}</b>` : `<b>${h.speed.toFixed(1)}</b> ${t("hud.speed")}`} &nbsp;·&nbsp; <b>${h.fps.toFixed(0)}</b> ${t("hud.fps")}
     &nbsp;·&nbsp; <b>${h.drawn}</b> ${t("hud.draws")} &nbsp;·&nbsp; <b>${(h.tris / 1e6).toFixed(1)}</b> ${t("hud.tris")}`;
+  const room = rooms ? roomAt(rooms, h.x, h.y, h.z) : "";
+  $("#v-room").hidden = !room;
+  $("#v-room").textContent = room;
 }
 
 // noclip: pointer lock while flying
@@ -477,6 +533,7 @@ window.addEventListener("keydown", (e) => {
   if (!viewer || $("#viewer").hidden || $("#report").open || e.target.closest?.("input, select, textarea")) return;
   if (FLY_KEYS.has(e.code)) { e.preventDefault(); viewer.key(e.code, true); }
   if (e.code === "KeyF" && document.pointerLockElement === canvas) showPick(viewer.pick(-1, -1));
+  if (e.code === "KeyG" && ready && !e.repeat) setWalk(!walking);
 });
 window.addEventListener("keyup", (e) => { if (viewer && FLY_KEYS.has(e.code)) { e.preventDefault(); viewer.key(e.code, false); } });
 window.addEventListener("blur", () => viewer?.clear_keys());

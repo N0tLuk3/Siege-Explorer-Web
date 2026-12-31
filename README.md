@@ -3,9 +3,10 @@
 Unofficial, fan-made website for exploring Rainbow Six Siege in 3D. The start page (`index.html`)
 leads to three viewers:
 
-- **Map Viewer** (`maps.html`): maps with noclip. It is the public companion to the desktop R6 Map
-  Viewer: the same renderer, compiled to WebAssembly and drawn with WebGPU on the visitor's own
-  graphics card.
+- **Map Viewer** (`maps.html`): maps with noclip, or on foot (button "Walk" / key G: floors, walls and
+  gravity, Space jumps, C crouches; `Viewer::walk` in `src/viewer.rs`, rays through `GpuScene::ray` in
+  `src/render.rs`). It is the public companion to the desktop R6 Map Viewer: the same renderer, compiled
+  to WebAssembly and drawn with WebGPU on the visitor's own graphics card.
 - **Weapon Viewer** (`weapons.html`): every weapon and charm, with attachments, weapon skins and
   charms, drawn with three.js (WebGL 2). Built from the Siege Vault website's viewer and laid out
   like the map page: a list, then a full-screen view that can be minimized.
@@ -140,6 +141,7 @@ hidden `.htaccess` files. After uploading, reload with Ctrl+F5.
 - `src/package.rs`: `.r6p` / `map.json` format (same as the desktop `package.rs`)
 - `maps-list.ts`, `licenses.ts`: generators for `web/maps.json` and `web/lizenzen.html`
 - `plan.ts`: draws the floor plans for the page header (`web/plans/`, `web/plans.js`) by cutting real maps at one height; the page shows a random one
+- `rooms.ts`, `rooms-export/`: the location names and attacker spawns of the map viewer (`web/rooms/`, `web/rooms.js`, looked up by `web/room-at.js`), read from game installations. Build the reader first: `cd rooms-export && cargo build --release --target-dir ../target/rooms-export`; it uses the desktop viewer's `forge.rs` and `lzo.rs`. Run it again when maps are added or changed; a map without zones shows no name, one without spawns starts in front of the building
 - `serve.ts`: local preview (static only: no PHP, no `.htaccess`)
 - `web/`: the website: `index.html` + `home.js` (start page), `maps.html` + `maps.js` (map viewer), `weapons.html` + `weapons.js` (weapon viewer), `operators.html` + `operators.js` (operator viewer), `lang.js` + `i18n.js` (texts, EN/DE)
 - `weapons-src/`, `vendor.ts`: sources of the bundles in `web/vendor/` (three.js, skin worker)

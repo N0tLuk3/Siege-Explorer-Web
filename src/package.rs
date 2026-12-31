@@ -50,13 +50,23 @@ pub struct MatInfo {
     pub cutout: bool,
     pub soft: bool,
     pub two_layer: bool,
+    /// texture repeats per mesh UV unit of layer A and B
+    #[serde(default = "tile_one")]
+    pub tile: [[f32; 2]; 2],
+    /// how layer B is laid over A: contrast, offset, strength (None: older package)
+    #[serde(default)]
+    pub blend: Option<[f32; 3]>,
 }
+fn tile_one() -> [[f32; 2]; 2] { [[1.0; 2]; 2] }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Group {
     pub mesh: u32,
     pub mats: Vec<u32>,
     pub tints: Vec<Option<[f32; 3]>>,
+    /// second colour of the placed object (older packages: none)
+    #[serde(default)]
+    pub tints2: Vec<Option<[f32; 3]>>,
     pub first: u32,
     pub count: u32,
 }

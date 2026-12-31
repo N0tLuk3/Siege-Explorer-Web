@@ -1,6 +1,6 @@
 // Map shader. Game space: metres, z up. Texture slots (MECHANICS.md "Materialien"):
 // 0 colour, 1 normal (BC5, red/green), 2 surface values (r metal, g gloss, b occlusion),
-// 5 detail normal (not on phones), 6 height of layer A, 7 colour mask, 10/11/12 layer B of two-layer materials.
+// 5 detail normal (not on phones), 6 mask of the two object colours, 7 colour mask, 10/11/12 layer B of two-layer materials.
 // Lines between "//#lite" and "//#end" are for phones and tablets only, between "//#full" and
 // "//#end" for all others (render.rs scene_source).
 
@@ -26,6 +26,8 @@ struct Mat {
     c0: vec4<f32>,
     c1: vec4<f32>,
     c2: vec4<f32>,
+    tile: vec4<f32>,     // texture repeats: xy layer A, zw layer B
+    blend: vec4<f32>,    // layer B over A: contrast, offset, strength, w 0 = older package
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -128,7 +130,7 @@ struct VOut {
     @location(2) t: vec4<f32>,
     @location(3) uv: vec2<f32>,
     @location(4) col: vec4<f32>,
-    @location(5) tint: vec4<f32>,
+    @location(5) @interpolate(flat) tint: vec4<f32>, // rgb first object colour, w second one (render.rs pack_tint), 0 = none
 };
 
 fn world_of(v: VIn) -> vec3<f32> {
@@ -168,6 +170,13 @@ fn nrm_ts(rg: vec2<f32>) -> vec3<f32> {
     return vec3<f32>(c, sqrt(max(0.0, 1.0 - dot(c, c))));
 }
 
+fn tint2(w: f32) -> vec3<f32> {
+    let q = u32(max(w - 1.0, 0.0) + 0.5);
+    return vec3<f32>(f32(q & 255u), f32((q >> 8u) & 255u), f32(q >> 16u)) / 255.0;
+}
+// object colours are stored as sRGB; 0.73 (half as light) leaves the texture as it is
+fn tint_mul(c: vec3<f32>) -> vec3<f32> { return pow(c, vec3<f32>(2.2)) * 2.0; }
+
 struct Surf {
     albedo: vec3<f32>,
     alpha: f32,
@@ -179,21 +188,34 @@ struct Surf {
 
 fn surface(i: VOut, front: bool) -> Surf {
     var s: Surf;
-    var uv = i.uv;
+    var uv = i.uv * m.tile.xy;
+    let uv2 = i.uv * m.tile.zw;
     if (kind(K_WATER)) { uv = uv + vec2<f32>(g.eye.w * 0.012, g.eye.w * 0.007); }
+    var col = vec4<f32>(0.62, 0.62, 0.64, 1.0);
+    if (has(S_COL)) { col = textureSample(t_col, smp, uv); }
+    var mask = 1.0;
+    if (has(S_HGT)) { mask = textureSample(t_hgt, smp, uv).r; }
     // two-layer materials: layer B shows where the painted vertex weight (colour alpha, 1 = only
-    // layer A) drops below the height of layer A; blend width 0.12 (estimated)
+    // layer A) drops below the height of layer A, which is the alpha of its colour texture
+    // (formula estimated from the material values, MECHANICS.md)
     var lb = 0.0;
     if (kind(K_TWO) && has(S_COL2)) {
-        var h = 0.5;
-        if (has(S_HGT)) { h = textureSample(t_hgt, smp, uv).r; }
-        lb = smoothstep(h - 0.12, h + 0.12, 1.0 - i.col.a);
+        if (m.blend.w > 0.5) {
+            let x = 1.0 - i.col.a + m.blend.y;
+            lb = clamp((x - col.a) * m.blend.x + x, 0.0, 1.0) * m.blend.z;
+        } else {
+            var h = 0.5;
+            if (has(S_HGT)) { h = mask; }
+            lb = smoothstep(h - 0.12, h + 0.12, 1.0 - i.col.a);
+        }
     }
-    var col = vec4<f32>(0.62, 0.62, 0.64, 1.0);
-    if (has(S_COL)) {
-        col = textureSample(t_col, smp, uv);
-        if (has(S_COL2)) { col = vec4<f32>(mix(col.rgb, textureSample(t_col2, smp, uv).rgb, lb), col.a); }
+    // object colours, on layer A only: white in the mask takes the first, black the second, grey none
+    if (i.tint.w > 0.5) {
+        let t = mix(vec3<f32>(1.0), tint_mul(i.tint.rgb), clamp(2.0 * mask - 1.0, 0.0, 1.0))
+              * mix(vec3<f32>(1.0), tint_mul(tint2(i.tint.w)), clamp(1.0 - 2.0 * mask, 0.0, 1.0));
+        col = vec4<f32>(min(col.rgb * t, vec3<f32>(1.0)), col.a);
     }
+    if (has(S_COL) && has(S_COL2)) { col = vec4<f32>(mix(col.rgb, textureSample(t_col2, smp, uv2).rgb, lb), col.a); }
     var a = col.rgb * m.base.rgb;
     if (has(S_MSK)) {
         let mk = textureSample(t_msk, smp, uv);
@@ -202,7 +224,6 @@ fn surface(i: VOut, front: bool) -> Surf {
         tn = mix(tn, m.c2.rgb, mk.b);
         a = a * tn;
     }
-    if (i.tint.w > 0.5) { a = a * i.tint.rgb; }
     s.albedo = a;
     s.alpha = col.a;
     // tangent frame; back faces see the flipped normal
@@ -219,7 +240,7 @@ fn surface(i: VOut, front: bool) -> Surf {
     var ts = vec3<f32>(0.0, 0.0, 1.0);
     if (has(S_NRM)) {
         var rg = textureSample(t_nrm, smp, uv).rg;
-        if (has(S_NRM2)) { rg = mix(rg, textureSample(t_nrm2, smp, uv).rg, lb); }
+        if (has(S_NRM2)) { rg = mix(rg, textureSample(t_nrm2, smp, uv2).rg, lb); }
         ts = nrm_ts(rg);
         if (has(S_DET)) {
             let d = nrm_ts(textureSample(t_det, smp, uv * 4.0).rg);
@@ -241,7 +262,7 @@ fn surface(i: VOut, front: bool) -> Surf {
     }
     if (has(S_SRF)) {
         var p = textureSample(t_srf, smp, uv);
-        if (has(S_SRF2)) { p = mix(p, textureSample(t_srf2, smp, uv), lb); }
+        if (has(S_SRF2)) { p = mix(p, textureSample(t_srf2, smp, uv2), lb); }
         s.metal = clamp(p.r, 0.0, 1.0);
         s.rough = clamp(1.0 - p.g, 0.05, 1.0);
         s.ao = mix(1.0, p.b, 0.85);
@@ -327,6 +348,13 @@ fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32, f0: vec3<f32>) -> v
     return D * G * F / (4.0 * nv * nl + 1e-4);
 }
 
+// light of the sky on opaque surfaces: the walls and streets around take most of the blue out of
+// it (estimated); in the pure sky colour every shaded or wet street looked dark blue
+fn sky_light(c: vec3<f32>) -> vec3<f32> {
+    if (kind(K_WATER)) { return c; }
+    return mix(vec3<f32>(dot(c, vec3<f32>(0.2126, 0.7152, 0.0722))), c, 0.35);
+}
+
 fn shade(s: Surf, wpos: vec3<f32>) -> vec3<f32> {
     let v = normalize(g.eye.xyz - wpos);
     let n = s.n;
@@ -337,7 +365,8 @@ fn shade(s: Surf, wpos: vec3<f32>) -> vec3<f32> {
     let sh = shadow(wpos, n);
     var c = (diff / 3.14159 + ggx(n, v, l, s.rough, f0)) * g.sun_col.rgb * nl * sh * 3.14159;
     // sky and ground light from above / below
-    let hemi_sky = mix(g.ground.rgb * 0.9, mix(g.sky_hor.rgb, g.sky_top.rgb, 0.5), n.z * 0.5 + 0.5);
+    let sky = sky_light(mix(g.sky_hor.rgb, g.sky_top.rgb, 0.5));
+    let hemi_sky = mix(g.ground.rgb * 0.9, sky, n.z * 0.5 + 0.5);
     // under roofs the sky is not seen: warm bounce light instead (estimated)
     let open = sky_open(wpos, n);
     let indoor = g.indoor.rgb * g.indoor.w * (0.75 + 0.25 * n.z);
@@ -353,8 +382,8 @@ fn shade(s: Surf, wpos: vec3<f32>) -> vec3<f32> {
     let a004 = min(rr.x * rr.x, exp2(-9.28 * nv)) * rr.x + rr.y;
     let ab = vec2<f32>(-1.04, 1.04) * a004 + rr.zw;
     let env_f = f0 * ab.x + ab.y;
-    let blurred = mix(g.ground.rgb * 0.9, mix(g.sky_hor.rgb, g.sky_top.rgb, 0.5), clamp(r.z * 0.5 + 0.5, 0.0, 1.0));
-    let env = mix(g.indoor.rgb * g.indoor.w, mix(sky_color(r), blurred, smoothstep(0.1, 0.6, s.rough)), open);
+    let blurred = mix(g.ground.rgb * 0.9, sky, clamp(r.z * 0.5 + 0.5, 0.0, 1.0));
+    let env = mix(g.indoor.rgb * g.indoor.w, mix(sky_light(sky_color(r)), blurred, smoothstep(0.1, 0.6, s.rough)), open);
     c = c + env * env_f * s.ao * amb;
     // camera light (helps inside rooms that the game lights with its baked lighting)
     if (g.sky_top.w > 0.0) {
@@ -464,7 +493,7 @@ fn vs_shadow(raw: VRaw) -> SOut {
 
 @fragment
 fn fs_shadow_cut(i: SOut) {
-    if (has(S_COL) && textureSample(t_col, smp, i.uv).a < 0.5) { discard; }
+    if (has(S_COL) && textureSample(t_col, smp, i.uv * m.tile.xy).a < 0.5) { discard; }
 }
 
 // ---------- sky ----------

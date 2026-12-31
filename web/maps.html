@@ -120,6 +120,7 @@
             <tr><th><kbd data-i18n="tkey.stick">Stick</kbd></th><td data-i18n="key.move">move</td></tr>
             <tr><th><kbd data-i18n="tkey.drag">Drag</kbd></th><td data-i18n="tkey.look">look around</td></tr>
             <tr><th><kbd>▲</kbd><kbd>▼</kbd></th><td data-i18n="tkey.updown">up, down</td></tr>
+            <tr><th><kbd data-i18n="v.walk">Walk</kbd></th><td data-i18n="tkey.walk">in walking mode ▲ jumps and ▼ crouches</td></tr>
             <tr><th><kbd>−</kbd><kbd>+</kbd></th><td data-i18n="key.speed">change speed</td></tr>
             <tr><th><kbd data-i18n="tkey.tap">Tap</kbd></th><td data-i18n="key.info">what am I looking at</td></tr>
           </tbody>
@@ -133,6 +134,7 @@
             <tr><th><kbd data-i18n="key.shift">Shift</kbd></th><td data-i18n="key.fast">faster</td></tr>
             <tr><th><kbd>Alt</kbd></th><td data-i18n="key.slow">slower</td></tr>
             <tr><th><kbd data-i18n="key.wheel">Wheel</kbd></th><td data-i18n="key.speed">change speed</td></tr>
+            <tr><th><kbd>G</kbd></th><td data-i18n="key.walk">walk or fly: walking keeps you on the floor, Space jumps, C crouches, Shift runs</td></tr>
             <tr><th><kbd>F</kbd></th><td data-i18n="key.info">what am I looking at</td></tr>
             <tr><th><kbd>Esc</kbd></th><td data-i18n="key.esc">release the mouse</td></tr>
           </tbody>
@@ -172,20 +174,22 @@
     <div class="v-title"><span id="v-name">—</span><small id="v-ver"></small></div>
     <div class="v-actions">
       <button id="v-home" class="vbtn" data-i18n="v.home">Overview</button>
-      <button id="v-spawn" class="vbtn" data-i18n="v.spawn">Spawn</button>
+      <button id="v-spawn" class="vbtn"><span data-i18n="v.spawn">Spawn</span><span id="v-spawn-name"></span></button>
+      <button id="v-walk" class="vbtn" data-i18n="v.walk" title="G">Walk</button>
       <button id="v-settings-btn" class="vbtn" data-i18n="v.settings">View</button>
       <button id="v-report" class="vbtn" data-i18n="v.report">Report a bug</button>
     </div>
   </div>
   <div class="v-fan" data-i18n="fan.viewer">Beta. Unofficial fan project, not affiliated with Ubisoft.</div>
   <div id="v-hint" class="v-hint">
-    <b class="no-touch" data-i18n="v.hint.title">Click to fly</b>
+    <b id="v-hint-title" class="no-touch" data-i18n="v.hint.title">Click to fly</b>
     <span class="no-touch" data-i18n="v.hint.keys">Esc gives you the mouse back.</span>
     <b class="touch-only" data-i18n="v.hint.touch">Drag to look around</b>
     <span class="touch-only" data-i18n="v.hint.touch2">Fly with the stick. Tap something to see what it is.</span>
   </div>
   <div id="v-cross" class="v-cross" hidden></div>
   <div id="v-hud" class="v-hud"></div>
+  <div id="v-room" class="v-room" hidden></div>
   <!-- phones and tablets (touch.js) -->
   <div id="t-controls" class="t-controls touch-only">
     <div id="t-stick" class="t-stick"><i></i></div>

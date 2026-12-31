@@ -35,11 +35,17 @@ pub struct Globals {
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct MatU { base: [f32; 4], flags: [u32; 4], c0: [f32; 4], c1: [f32; 4], c2: [f32; 4] }
+struct MatU { base: [f32; 4], flags: [u32; 4], c0: [f32; 4], c1: [f32; 4], c2: [f32; 4], tile: [f32; 4], blend: [f32; 4] }
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Inst { r0: [f32; 4], r1: [f32; 4], r2: [f32; 4], tint: [f32; 4] }
+
+/// 1 + a colour with 8 bits per channel (at most 2^24, exact in an f32); scene.wgsl tint2 undoes it
+fn pack_tint(c: [f32; 3]) -> f32 {
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round();
+    1.0 + q(c[0]) + q(c[1]) * 256.0 + q(c[2]) * 65536.0
+}
 
 impl Inst {
     /// the same placement for positions stored as (p - off) / scale
@@ -107,7 +113,24 @@ pub struct GpuScene {
     pub info: Scene,
     /// opaque and cut-out surfaces recorded once as render bundles (made at the first frame)
     chunks: Option<Vec<Chunk>>,
+    /// lookup for walking (made the first time someone walks; see Collider)
+    coll: std::cell::OnceCell<Collider>,
 }
+
+/// One placed surface for walking: its world box and the inverse of its placement.
+struct CollEnt { item: u32, min: Vec3, max: Vec3, mi: Mat4, wall: bool }
+
+/// The surfaces walking can bump into, sorted into 4 m columns of the map, so a short ray only looks
+/// at the few placed surfaces near it instead of all ~20 000 (as `pick` does). Opaque surfaces are
+/// floors and walls; cut-out ones (fences, grates, foliage) are only floors, so leaves at head height
+/// do not stop the walker. Glass and helpers are left out.
+pub struct Collider { min: glam::Vec2, nx: usize, ny: usize, cells: Vec<Vec<u32>>, ents: Vec<CollEnt> }
+
+const COLL_CELL: f32 = 4.0;
+
+/// what a walking ray hit: distance along the ray and the surface normal (facing the ray)
+#[derive(Clone, Copy, Debug)]
+pub struct RayHit { pub dist: f32, pub normal: Vec3 }
 
 /// The opaque and cut-out surfaces of one 32 m cell and one size class, recorded once as a render
 /// bundle: a frame then hands the browser a few hundred bundles instead of ~20 000 draw calls (each
@@ -191,6 +214,37 @@ fn building_pose(pts: &[Vec3]) -> Option<(Vec3, f32, f32)> {
 }
 
 impl GpuScene {
+    /// Eye point on open ground near `p`, the top of the middle of a spawn area `depth` high: not on a
+    /// car or a tree, not in a wall, with a few metres of free view in direction `yaw`
+    pub fn stand_near(&self, p: Vec3, depth: f32, yaw: f32) -> Option<Vec3> {
+        let turn = |k: i32| { let a = yaw + k as f32 * std::f32::consts::FRAC_PI_4; Vec3::new(a.cos(), a.sin(), 0.0) };
+        // per spot, the nearest first: eye points above every surface with room to stand on, from the top
+        let mut spots: Vec<Vec<Vec3>> = Vec::new();
+        for r in [0.0f32, 1.5, 3.0, 4.5, 6.0, 8.0] {
+            for k in 0..if r == 0.0 { 1 } else { 8 } {
+                let q = p + turn(k) * r;
+                let (mut from, mut eyes) = (q, Vec::new());
+                while let Some(h) = self.ray(from, -Vec3::Z, from.z - (p.z - depth), false) {
+                    if h.dist > 1.9 || eyes.is_empty() { eyes.push(from - Vec3::Z * (h.dist - 1.7)); }
+                    from.z -= h.dist + 0.05;
+                }
+                if !eyes.is_empty() { spots.push(eyes); }
+            }
+        }
+        // the ground is the highest level that many spots share: treetops differ, layers under it are lower
+        let at = |z: f32| spots.iter().filter_map(move |s| s.iter().find(|e| (e.z - z).abs() < 0.7).copied());
+        let mut levels: Vec<f32> = spots.iter().flatten().map(|e| e.z).collect();
+        levels.sort_by(|a, b| b.total_cmp(a));
+        let level = levels.iter().copied().find(|z| at(*z).count() * 5 >= spots.len() * 3)
+            .or_else(|| levels.iter().rev().copied().max_by_key(|z| at(*z).count()))?;
+        // the search met the upper edge of that level first; its middle lies up to 0.7 m lower
+        let level = levels.iter().copied().filter(|z| (z - level).abs() < 0.7).max_by_key(|z| at(*z).count())?;
+        let eyes: Vec<Vec3> = at(level).collect();
+        let free = |e: Vec3, k: i32, d: f32| self.ray(e, turn(k), d, false).is_none();
+        let good = eyes.iter().find(|e| free(**e, 0, 4.0) && (1..8).all(|k| free(**e, k, 0.6)));
+        good.or(eyes.first()).copied()
+    }
+
     /// A standing point in front of the playable building, facing it. The building is where the most
     /// small objects (walls, props, furniture) stand; from its core the search walks toward `hint`
     /// (the package's spawn, which lies far out and high up) until the objects thin out, then puts the
@@ -280,6 +334,102 @@ impl GpuScene {
             if best.as_ref().map_or(true, |b| score < b.0) { best = Some((score, eye, to.y.atan2(to.x))); }
         }
         best.map(|(_, e, y)| (e, y))
+    }
+
+    fn inst_mat(&self, k: u32) -> Mat4 {
+        let x = &self.cpu_inst[k as usize];
+        Mat4::from_cols(Vec4::new(x.r0[0], x.r1[0], x.r2[0], 0.0), Vec4::new(x.r0[1], x.r1[1], x.r2[1], 0.0), Vec4::new(x.r0[2], x.r1[2], x.r2[2], 0.0), Vec4::new(x.r0[3], x.r1[3], x.r2[3], 1.0))
+    }
+
+    /// the walking lookup, made on first use (a few hundred ms on a big map)
+    pub fn collider(&self) -> &Collider {
+        self.coll.get_or_init(|| {
+            let (mn, mx) = self.bounds;
+            let min = mn.truncate();
+            let nx = ((mx.x - mn.x) / COLL_CELL).ceil().max(1.0) as usize;
+            let ny = ((mx.y - mn.y) / COLL_CELL).ceil().max(1.0) as usize;
+            let mut cells = vec![Vec::new(); nx * ny];
+            let mut ents = Vec::new();
+            for (ii, it) in self.items.iter().enumerate() {
+                let wall = match it.kind { Kind::Opaque => true, Kind::Cutout => false, _ => continue };
+                let Some(su) = self.cpu.get(it.mesh as usize).and_then(|m| m.get(it.surf as usize)) else { continue };
+                if su.lo.x > su.hi.x || su.idx.len() < 3 { continue; }
+                for k in it.inst_first..it.inst_first + it.inst_count {
+                    let m = self.inst_mat(k);
+                    let (mut a, mut b) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+                    for c in 0..8 {
+                        let p = Vec3::new(if c & 1 == 0 { su.lo.x } else { su.hi.x }, if c & 2 == 0 { su.lo.y } else { su.hi.y }, if c & 4 == 0 { su.lo.z } else { su.hi.z });
+                        let w = m.transform_point3(p);
+                        a = a.min(w);
+                        b = b.max(w);
+                    }
+                    if !a.is_finite() || !b.is_finite() { continue; }
+                    let e = ents.len() as u32;
+                    ents.push(CollEnt { item: ii as u32, min: a, max: b, mi: m.inverse(), wall });
+                    let i0 = (((a.x - min.x) / COLL_CELL).floor().max(0.0) as usize).min(nx - 1);
+                    let i1 = (((b.x - min.x) / COLL_CELL).floor().max(0.0) as usize).min(nx - 1);
+                    let j0 = (((a.y - min.y) / COLL_CELL).floor().max(0.0) as usize).min(ny - 1);
+                    let j1 = (((b.y - min.y) / COLL_CELL).floor().max(0.0) as usize).min(ny - 1);
+                    for j in j0..=j1 { for i in i0..=i1 { cells[j * nx + i].push(e); } }
+                }
+            }
+            Collider { min, nx, ny, cells, ents }
+        })
+    }
+
+    /// Nearest surface along a short ray (`d` of length 1, at most `max_dist`), for walking.
+    /// `walls`: only surfaces that block sideways (opaque); else also cut-out floors.
+    pub fn ray(&self, o: Vec3, d: Vec3, max_dist: f32, walls: bool) -> Option<RayHit> {
+        let c = self.collider();
+        let e = o + d * max_dist;
+        let (lo, hi) = (o.min(e), o.max(e));
+        // outside the map's columns: nothing to hit
+        if hi.x < c.min.x || lo.x > c.min.x + c.nx as f32 * COLL_CELL || hi.y < c.min.y || lo.y > c.min.y + c.ny as f32 * COLL_CELL { return None; }
+        let clampi = |v: f32, m: f32, n: usize| (((v - m) / COLL_CELL).floor().max(0.0) as usize).min(n - 1);
+        let (i0, i1, j0, j1) = (clampi(lo.x, c.min.x, c.nx), clampi(hi.x, c.min.x, c.nx), clampi(lo.y, c.min.y, c.ny), clampi(hi.y, c.min.y, c.ny));
+        let inv = Vec3::new(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+        let mut best: Option<RayHit> = None;
+        let mut seen: Vec<u32> = Vec::new();
+        for j in j0..=j1 { for i in i0..=i1 { for &ei in &c.cells[j * c.nx + i] {
+            if (i1 > i0 || j1 > j0) && seen.contains(&ei) { continue; }
+            if i1 > i0 || j1 > j0 { seen.push(ei); }
+            let en = &c.ents[ei as usize];
+            if walls && !en.wall { continue; }
+            // ray against the surface's world box (slightly widened: flat boxes)
+            let t1 = (en.min - Vec3::splat(0.01) - o) * inv;
+            let t2 = (en.max + Vec3::splat(0.01) - o) * inv;
+            let tmin = t1.min(t2).max_element();
+            let tmax = t1.max(t2).min_element();
+            let lim = best.map_or(max_dist, |b| b.dist);
+            if tmax < tmin.max(0.0) || tmin > lim { continue; }
+            let it = &self.items[en.item as usize];
+            let Some(su) = self.cpu.get(it.mesh as usize).and_then(|m| m.get(it.surf as usize)) else { continue };
+            // in the surface's own space; the placement is affine, so the ray parameter stays the
+            // world distance
+            let lo = en.mi.transform_point3(o);
+            let ld = en.mi.transform_vector3(d);
+            for t in su.idx.chunks_exact(3) {
+                let (a, b, cc) = (su.at(t[0]), su.at(t[1]), su.at(t[2]));
+                let (e1, e2) = (b - a, cc - a);
+                let p = ld.cross(e2);
+                let det = e1.dot(p);
+                if det.abs() < 1e-12 { continue; }
+                let id = 1.0 / det;
+                let s = lo - a;
+                let u = s.dot(p) * id;
+                if !(0.0..=1.0).contains(&u) { continue; }
+                let q = s.cross(e1);
+                let v = ld.dot(q) * id;
+                if v < 0.0 || u + v > 1.0 { continue; }
+                let tt = e2.dot(q) * id;
+                if tt <= 0.0 || tt > best.map_or(max_dist, |b| b.dist) { continue; }
+                // normal to world space (inverse transpose), turned to face the ray
+                let n = en.mi.transpose().transform_vector3(e1.cross(e2)).normalize_or_zero();
+                let n = if n.dot(d) > 0.0 { -n } else { n };
+                best = Some(RayHit { dist: tt, normal: n });
+            }
+        } } }
+        best
     }
 
     /// nearest surface along a ray (all visible kinds; helpers only when shown)
@@ -1064,7 +1214,8 @@ impl Loader {
                     if let Some(e) = sum.get_mut(*t as usize) {
                         // normals and surface values are seen less than colours
                         let w = if matches!(slot, 0 | 10) { 1.0 } else { 0.5 };
-                        e.0 += (su.area * s3 * su.repeat) as f64 * w;
+                        let tile = mi.tile[(*slot >= 10) as usize];
+                        e.0 += (su.area * s3 * su.repeat * tile[0].max(tile[1])) as f64 * w;
                         e.1 += (su.area * s2) as f64;
                     }
                 }
@@ -1168,7 +1319,8 @@ impl Loader {
             let water = (bits & 2 != 0 && bits & 1 == 0 && !mi.two_layer) || (mi.glass && mi.slots.iter().any(|x| x.0 == 1 && wave.contains(&x.1)));
             if water { kb |= 16; }
             let c = |i: usize| { let v = mi.colors.get(i).copied().unwrap_or([1.0; 3]); [v[0], v[1], v[2], 1.0] };
-            let u = MatU { base: [base[0], base[1], base[2], mi.opacity], flags: [bits, kb, 0, 0], c0: c(0), c1: c(1), c2: c(2) };
+            let bl = mi.blend.unwrap_or([0.0; 3]);
+            let u = MatU { tile: [mi.tile[0][0], mi.tile[0][1], mi.tile[1][0], mi.tile[1][1]], blend: [bl[0], bl[1], bl[2], mi.blend.is_some() as u32 as f32], base: [base[0], base[1], base[2], mi.opacity], flags: [bits, kb, 0, 0], c0: c(0), c1: c(1), c2: c(2) };
             let ub = device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents: bytemuck::bytes_of(&u), usage: wgpu::BufferUsages::UNIFORM });
             let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: ub.as_entire_binding() }];
             for (i, v) in tv.iter().enumerate() { entries.push(wgpu::BindGroupEntry { binding: 1 + i as u32, resource: wgpu::BindingResource::TextureView(v) }); }
@@ -1204,7 +1356,7 @@ impl Loader {
             for (si, s) in ms.iter().enumerate() {
                 let mi = gr.mats.get(s.slot as usize).copied().unwrap_or(u32::MAX);
                 if mi == u32::MAX || mi as usize >= mats.len() { continue; }
-                let tint = gr.tints.get(s.slot as usize).copied().flatten();
+                let tint = gr.tints.get(s.slot as usize).copied().flatten().map(|c| (c, gr.tints2.get(s.slot as usize).copied().flatten().unwrap_or(c)));
                 let corners: Vec<Vec3> = (0..8).map(|c| Vec3::new(if c & 1 == 0 { s.min.x } else { s.max.x }, if c & 2 == 0 { s.min.y } else { s.max.y }, if c & 4 == 0 { s.min.z } else { s.max.z })).collect();
                 for offs in cells.values() {
                     let inst_first = insts.len() as u32;
@@ -1221,7 +1373,7 @@ impl Loader {
                             mn = mn.min(w);
                             mx = mx.max(w);
                         }
-                        let t = match tint { Some(c) => [c[0], c[1], c[2], 1.0], None => [1.0, 1.0, 1.0, 0.0] };
+                        let t = match tint { Some((c, c2)) => [c[0], c[1], c[2], pack_tint(c2)], None => [1.0, 1.0, 1.0, 0.0] };
                         let i = Inst { r0, r1, r2, tint: t };
                         if lite { boxed.push(i.boxed(s.cpu.lo, s.cpu.scale)); }
                         insts.push(i);
@@ -1243,6 +1395,6 @@ impl Loader {
         let bounds = (mb.0.max(bmin) - Vec3::splat(15.0), mb.1.min(bmax) + Vec3::splat(15.0));
         let pts: Vec<Vec3> = solid.iter().enumerate().filter(|(_, s)| **s).map(|(i, _)| Vec3::new(xfs[i * 12 + 9], xfs[i * 12 + 10], xfs[i * 12 + 11])).collect();
         let home = building_pose(&pts);
-        Ok(LoadResult { scene: GpuScene { _mem: mem, arenas, inst, mats: mats.into_iter().map(|m| m.0).collect(), items, bounds, home, gpu_bytes, cpu, cpu_inst: insts, info: scene, chunks: None }, manifest: man, missing_textures: missing })
+        Ok(LoadResult { scene: GpuScene { _mem: mem, arenas, inst, mats: mats.into_iter().map(|m| m.0).collect(), items, bounds, home, gpu_bytes, cpu, cpu_inst: insts, info: scene, chunks: None, coll: Default::default() }, manifest: man, missing_textures: missing })
     }
 }

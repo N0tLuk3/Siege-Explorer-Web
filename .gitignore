@@ -19,3 +19,6 @@ map.json
 /operators-previews
 # side views for the weapon list, made by weapons-previews.ts; the export copies them
 /weapons-previews
+
+# map names 
+/rooms-export
